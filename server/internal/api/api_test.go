@@ -253,6 +253,11 @@ func TestDeviceLifecycle(t *testing.T) {
 	if code != 200 || !strings.Contains(body, `"group":"Datacenter"`) {
 		t.Fatalf("move device: %d %s", code, body)
 	}
+	// The RD app sends the same update with PUT (its HTTP client has no PATCH).
+	code, body = e.do("PUT", "/api/admin/devices/111222333", tok, map[string]any{"alias": "SQL01"})
+	if code != 200 || !strings.Contains(body, `"alias":"SQL01"`) || !strings.Contains(body, `"group":"Datacenter"`) {
+		t.Fatalf("rename with PUT: %d %s", code, body)
+	}
 	// device goes offline after 60 s without heartbeat
 	e.now = e.now.Add(2 * time.Minute)
 	_, body = e.do("GET", "/api/admin/devices", tok, nil)

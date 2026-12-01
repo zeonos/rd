@@ -1,5 +1,5 @@
 // Fixed toolbar above the remote screen: screens, Ctrl+Alt+Del, scale,
-// quality, and the less frequent actions under More.
+// quality, sound, and the less frequent actions under More.
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
@@ -34,6 +34,8 @@ class RdSessionToolbar extends StatefulWidget {
 class _RdSessionToolbarState extends State<RdSessionToolbar> {
   String _scale = '';
   String _quality = '';
+  bool _muted = true;
+  static const _muteOption = 'disable-audio';
 
   FFI get ffi => widget.ffi;
 
@@ -46,12 +48,29 @@ class _RdSessionToolbarState extends State<RdSessionToolbar> {
   Future<void> _readSettings() async {
     final s = await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
     final q = await bind.sessionGetImageQuality(sessionId: ffi.sessionId) ?? '';
+    // Every session starts without sound; the Sound toggle turns it on.
+    if (!bind.sessionGetToggleOptionSync(
+        sessionId: ffi.sessionId, arg: _muteOption)) {
+      await bind.sessionToggleOption(
+          sessionId: ffi.sessionId, value: _muteOption);
+    }
     if (mounted) {
       setState(() {
         _scale = s;
         _quality = q;
+        _muted = true;
       });
     }
+  }
+
+  Future<void> _setSound(bool on) async {
+    final muted = bind.sessionGetToggleOptionSync(
+        sessionId: ffi.sessionId, arg: _muteOption);
+    if (muted == on) {
+      await bind.sessionToggleOption(
+          sessionId: ffi.sessionId, value: _muteOption);
+    }
+    if (mounted) setState(() => _muted = !on);
   }
 
   Future<void> _setScale(String v) async {
@@ -255,6 +274,12 @@ class _RdSessionToolbarState extends State<RdSessionToolbar> {
                     () => _setQuality(kRemoteImageQualityBalanced)),
                 _Seg('Fast', _quality == kRemoteImageQualityLow,
                     () => _setQuality(kRemoteImageQualityLow)),
+              ]),
+              const SizedBox(width: 20),
+              _label('Sound'),
+              _segments([
+                _Seg('Off', _muted, () => _setSound(false)),
+                _Seg('On', !_muted, () => _setSound(true)),
               ]),
             ]),
           ),

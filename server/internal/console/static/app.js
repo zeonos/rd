@@ -71,7 +71,8 @@ function dur(s) {
   return `${Math.round(s / 86400)} days`;
 }
 function when(iso) { return iso ? new Date(iso).toLocaleString() : ""; }
-function deviceName(d) { return d.alias || d.hostname || d.id; }
+// Names are shown in capitals, like Windows computer names, however they were typed.
+function deviceName(d) { return (d.alias || d.hostname || d.id).toUpperCase(); }
 function go(hash) { if (location.hash === hash) render(); else location.hash = hash; }
 
 function brand(sub) {

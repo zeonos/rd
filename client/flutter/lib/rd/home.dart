@@ -582,6 +582,30 @@ class _RdHomePageState extends State<RdHomePage> {
                                 action: 'shutdown',
                                 online: d.online))),
                   ]),
+                  const SizedBox(height: 8),
+                  Row(children: [
+                    Expanded(
+                        child: _action(Icons.edit_outlined, 'Rename',
+                            () async {
+                      if (await rdRenameDevice(context,
+                          deviceId: d.id,
+                          alias: d.alias,
+                          hostname: d.hostname)) {
+                        _load();
+                      }
+                    })),
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: _action(Icons.drive_file_move_outline, 'Move',
+                            () async {
+                      if (await rdMoveDevice(context,
+                          deviceId: d.id,
+                          name: d.name,
+                          location: d.location)) {
+                        _load();
+                      }
+                    })),
+                  ]),
                   const SizedBox(height: 24),
                   _fact('Location', d.location),
                   _fact('System', d.os),

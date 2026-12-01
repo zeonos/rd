@@ -152,7 +152,7 @@ async function loadHashes() {
 async function renderDevices() {
   const list: any[] = (await api("GET", "/api/admin/devices")) || [];
   const devices: Device[] = list
-    .map((d) => ({ id: d.id, name: d.alias || d.hostname || d.id, group: d.group || "Unassigned", online: !!d.online, os: d.os || "" }))
+    .map((d) => ({ id: d.id, name: (d.alias || d.hostname || d.id).toUpperCase(), group: d.group || "Unassigned", online: !!d.online, os: d.os || "" }))
     .sort((a, b) => (a.online === b.online ? a.name.localeCompare(b.name) : a.online ? -1 : 1));
   const search = h("input", { type: "search", placeholder: "Search name or ID", "aria-label": "Search devices" }) as HTMLInputElement;
   const body = h("div", { class: "list" });

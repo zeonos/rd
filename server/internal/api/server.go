@@ -128,6 +128,8 @@ func (s *Server) routes() {
 	// Admin API (web console, scripts)
 	m.HandleFunc("GET /api/admin/devices", s.requireAdmin(s.adminListDevices))
 	m.HandleFunc("PATCH /api/admin/devices/{id}", s.requireAdmin(s.adminUpdateDevice))
+	// The RD app's HTTP client has no PATCH; PUT takes the same partial update.
+	m.HandleFunc("PUT /api/admin/devices/{id}", s.requireAdmin(s.adminUpdateDevice))
 	m.HandleFunc("DELETE /api/admin/devices/{id}", s.requireAdmin(s.adminDeleteDevice))
 	m.HandleFunc("GET /api/admin/groups", s.requireAdmin(s.adminListGroups))
 	m.HandleFunc("POST /api/admin/groups", s.requireAdmin(s.adminCreateGroup))

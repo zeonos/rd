@@ -246,3 +246,181 @@ class _RunScriptDialogState extends State<_RunScriptDialog> {
     );
   }
 }
+
+/// Asks for a new display name. Returns true when it changed.
+Future<bool> rdRenameDevice(BuildContext context,
+    {required String deviceId,
+    required String alias,
+    required String hostname}) async {
+  final ctl = TextEditingController(text: alias);
+  String? error;
+  var saving = false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setState) {
+      Future<void> save() async {
+        setState(() {
+          saving = true;
+          error = null;
+        });
+        try {
+          await RdApi.rename(deviceId, ctl.text.trim());
+          if (ctx.mounted) Navigator.of(ctx).pop(true);
+        } catch (e) {
+          setState(() {
+            saving = false;
+            error = '$e';
+          });
+        }
+      }
+
+      return AlertDialog(
+        title: const Text('Rename'),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                decoration: InputDecoration(
+                  labelText: 'Display name',
+                  hintText: hostname.toUpperCase(),
+                ),
+                onSubmitted: (_) => saving ? null : save(),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                  'Shown in the app and the console. Leave it empty to show the computer name${hostname.isEmpty ? '' : ' ($hostname)'}.',
+                  style: const TextStyle(fontSize: 13, color: Rd.muted)),
+              if (error != null)
+                Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(error!,
+                        style: const TextStyle(color: Rd.danger))),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+              style: Rd.primary,
+              onPressed: saving ? null : save,
+              child: const Text('Save')),
+        ],
+      );
+    }),
+  );
+  if (ok == true) _snack(context, 'Renamed.');
+  return ok == true;
+}
+
+/// Asks for a location. Returns true when the device moved.
+Future<bool> rdMoveDevice(BuildContext context,
+    {required String deviceId,
+    required String name,
+    required String location}) async {
+  List<String> locations = [];
+  try {
+    locations = await RdApi.locations();
+  } catch (_) {}
+  if (!context.mounted) return false;
+  final ctl = TextEditingController(
+      text: location == RdApi.unassigned ? '' : location);
+  String? error;
+  var saving = false;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setState) {
+      Future<void> save() async {
+        setState(() {
+          saving = true;
+          error = null;
+        });
+        try {
+          await RdApi.move(deviceId, ctl.text.trim());
+          if (ctx.mounted) Navigator.of(ctx).pop(true);
+        } catch (e) {
+          setState(() {
+            saving = false;
+            error = '$e';
+          });
+        }
+      }
+
+      final q = ctl.text.trim().toLowerCase();
+      final matches = locations
+          .where((l) => q.isEmpty || l.toLowerCase().contains(q))
+          .toList();
+      return AlertDialog(
+        title: Text('Move $name'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              TextField(
+                controller: ctl,
+                autofocus: true,
+                decoration: const InputDecoration(
+                  labelText: 'Location',
+                  hintText: 'Pick one below, or type a new one like Branches/North',
+                ),
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => saving ? null : save(),
+              ),
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 240),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final l in matches)
+                      ListTile(
+                        dense: true,
+                        title: Text(l),
+                        selected: l == ctl.text.trim(),
+                        selectedColor: Rd.fjord,
+                        onTap: () => setState(() => ctl.text = l),
+                      ),
+                    ListTile(
+                      dense: true,
+                      title: const Text('Unassigned',
+                          style: TextStyle(color: Rd.muted)),
+                      onTap: () => setState(() => ctl.text = ''),
+                    ),
+                  ],
+                ),
+              ),
+              if (ctl.text.trim().isNotEmpty &&
+                  !locations.contains(ctl.text.trim()))
+                Text('“${ctl.text.trim()}” is new and will be created.',
+                    style: const TextStyle(fontSize: 13, color: Rd.muted)),
+              if (error != null)
+                Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(error!,
+                        style: const TextStyle(color: Rd.danger))),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.of(ctx).pop(false),
+              child: const Text('Cancel')),
+          ElevatedButton(
+              style: Rd.primary,
+              onPressed: saving ? null : save,
+              child: const Text('Move')),
+        ],
+      );
+    }),
+  );
+  if (ok == true) _snack(context, 'Moved $name.');
+  return ok == true;
+}

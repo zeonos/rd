@@ -42,9 +42,11 @@ class RdDevice {
     this.build = 0,
   });
 
-  String get name => alias.isNotEmpty
-      ? alias
-      : (hostname.isNotEmpty ? hostname : id);
+  /// Shown in capitals, like Windows computer names, however it was typed.
+  String get name => (alias.isNotEmpty
+          ? alias
+          : (hostname.isNotEmpty ? hostname : id))
+      .toUpperCase();
 
   /// "Unassigned" for devices without a location.
   String get location => group.isEmpty ? RdApi.unassigned : group;
@@ -110,10 +112,12 @@ class RdApi {
     final uri = Uri.parse('$base$path');
     final headers = getHttpHeaders();
     headers['Content-Type'] = 'application/json';
+    final payload = body == null ? null : jsonEncode(body);
     final resp = method == 'GET'
         ? await http.get(uri, headers: headers)
-        : await http.post(uri,
-            headers: headers, body: body == null ? null : jsonEncode(body));
+        : method == 'PUT'
+            ? await http.put(uri, headers: headers, body: payload)
+            : await http.post(uri, headers: headers, body: payload);
     final text = decode_http_response(resp);
     dynamic data;
     try {
@@ -137,6 +141,25 @@ class RdApi {
         .map((e) => RdDevice.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
   }
+
+  /// Location paths from the console, sorted.
+  static Future<List<String>> locations() async {
+    final data = await _send('GET', '/api/admin/groups');
+    final list = ((data as List?) ?? [])
+        .map((e) => ((e as Map)['path'] ?? '').toString())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    list.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    return list;
+  }
+
+  /// Display name ('' = use the computer name).
+  static Future<void> rename(String deviceId, String alias) =>
+      _send('PUT', '/api/admin/devices/$deviceId', body: {'alias': alias});
+
+  /// Location path; a new path is created. '' = unassigned.
+  static Future<void> move(String deviceId, String group) =>
+      _send('PUT', '/api/admin/devices/$deviceId', body: {'group': group});
 
   static Future<List<RdScript>> scripts() async {
     final data = await _send('GET', '/api/admin/scripts');

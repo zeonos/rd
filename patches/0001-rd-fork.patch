@@ -18853,10 +18853,10 @@ index f6e48a1..2a72a6d 100644
  #[cfg(not(any(
 diff --git a/client/src/rd.rs b/client/src/rd.rs
 new file mode 100644
-index 0000000..f88e96a
+index 0000000..e54ee26
 --- /dev/null
 +++ b/client/src/rd.rs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,113 @@
 +//! RD fork additions to the RustDesk client.
 +//!
 +//! Upstream files only get one-line hooks marked `// RD:` that call into this
@@ -18877,6 +18877,8 @@ index 0000000..f88e96a
 +
 +#[cfg(windows)]
 +mod agent;
++#[cfg(windows)]
++mod files;
 +#[cfg(windows)]
 +mod fleet;
 +
@@ -18970,10 +18972,10 @@ index 0000000..f88e96a
 +}
 diff --git a/client/src/rd/agent.rs b/client/src/rd/agent.rs
 new file mode 100644
-index 0000000..76a2110
+index 0000000..fd62b7c
 --- /dev/null
 +++ b/client/src/rd/agent.rs
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,467 @@
 +//! RD job runner (Windows service only).
 +//!
 +//! Polls the RD API server for jobs, runs scripts and power actions, and
@@ -19084,7 +19086,7 @@ index 0000000..76a2110
 +    thread::sleep(Duration::from_secs(20));
 +    loop {
 +        let wait = match poll_once(&key) {
-+            Ok(after) => after.clamp(5, 300),
++            Ok(after) => after.clamp(1, 300),
 +            Err(e) => {
 +                hbb_common::throttled_log!(
 +                    Duration::from_secs(600),
@@ -19163,6 +19165,15 @@ index 0000000..76a2110
 +            "Running as the logged-on user is not supported by this client version yet. Use SYSTEM.".to_owned(),
 +        ),
 +        "script" => run_script(&job),
++        "fs" => {
++            // Own thread: a large transfer must not hold up other jobs.
++            let (id, job_id, body) = (id.to_owned(), job.job_id, job.body.clone());
++            thread::spawn(move || {
++                let (ok, code, out) = super::files::run(job_id, &body);
++                report(&id, job_id, ok, code, &out);
++            });
++            return;
++        }
 +        "power" => {
 +            // Report first: the machine may be gone a few seconds later.
 +            let (ok, code, out) = prepare_power(&job.action);
@@ -19432,9 +19443,205 @@ index 0000000..76a2110
 +        log::error!("RD agent: {} failed to start: {}", action, e);
 +    }
 +}
+diff --git a/client/src/rd/files.rs b/client/src/rd/files.rs
+new file mode 100644
+index 0000000..6193edc
+--- /dev/null
++++ b/client/src/rd/files.rs
+@@ -0,0 +1,190 @@
++//! File browser jobs ("fs") from the console: list a folder, send a file to
++//! the server, fetch a file from it, create a folder, delete. They run as
++//! SYSTEM like scripts and are signed by the job key like every job.
++//! Transfers use PowerShell's Invoke-WebRequest, like updates, so they go
++//! through the same TLS and proxy settings.
++//!
++//! The protocol matches `server/internal/api/files.go`.
++
++use super::agent::{api, device_sign, now};
++use super::fleet::{file_sha256, powershell, ps_quote};
++use hbb_common::config::Config;
++use serde::Deserialize;
++use std::{
++    path::{Path, PathBuf},
++    time::{Duration, UNIX_EPOCH},
++};
++
++const MAX_ENTRIES: usize = 2000;
++const MAX_FILE: u64 = 1 << 30;
++
++#[derive(Deserialize)]
++struct FsBody {
++    op: String,
++    #[serde(default)]
++    path: String,
++    #[serde(default)]
++    url: String,
++    #[serde(default)]
++    sha256: String,
++    #[serde(default)]
++    overwrite: bool,
++}
++
++/// Runs a file job; returns (ok, exit code, output) like a script.
++pub fn run(job_id: i64, body: &str) -> (bool, i32, String) {
++    let b: FsBody = match serde_json::from_str(body) {
++        Ok(b) => b,
++        Err(e) => return (false, -1, format!("bad file job: {}", e)),
++    };
++    let res = match b.op.as_str() {
++        "list" => list(&b.path),
++        "get" => get(job_id, &b.path),
++        "put" => put(&b),
++        "mkdir" => std::fs::create_dir_all(&b.path)
++            .map(|_| format!("Created {}", b.path))
++            .map_err(|e| e.to_string()),
++        "delete" => delete(&b.path),
++        other => Err(format!("unknown file operation {}", other)),
++    };
++    match res {
++        Ok(out) => (true, 0, out),
++        Err(e) => (false, 1, e),
++    }
++}
++
++fn mtime(m: &std::fs::Metadata) -> i64 {
++    m.modified()
++        .ok()
++        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
++        .map(|d| d.as_secs() as i64)
++        .unwrap_or_default()
++}
++
++fn list(path: &str) -> Result<String, String> {
++    if path.trim().is_empty() {
++        // "This PC": the drives
++        let mut entries = Vec::new();
++        for c in b'A'..=b'Z' {
++            let root = format!("{}:\\", c as char);
++            if Path::new(&root).exists() {
++                entries.push(serde_json::json!({ "name": format!("{}:", c as char), "dir": true, "size": 0, "mtime": 0 }));
++            }
++        }
++        return Ok(serde_json::json!({ "path": "", "entries": entries }).to_string());
++    }
++    let mut dir = PathBuf::from(path);
++    if path.len() == 2 && path.ends_with(':') {
++        dir = PathBuf::from(format!("{}\\", path));
++    }
++    let rd = std::fs::read_dir(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
++    let mut entries = Vec::new();
++    let mut truncated = false;
++    for e in rd.flatten() {
++        if entries.len() >= MAX_ENTRIES {
++            truncated = true;
++            break;
++        }
++        let name = e.file_name().to_string_lossy().into_owned();
++        let (is_dir, size, mt) = match e.metadata() {
++            Ok(m) => (m.is_dir(), if m.is_dir() { 0 } else { m.len() }, mtime(&m)),
++            Err(_) => (false, 0, 0),
++        };
++        entries.push(serde_json::json!({ "name": name, "dir": is_dir, "size": size, "mtime": mt }));
++    }
++    Ok(serde_json::json!({ "path": dir.display().to_string(), "entries": entries, "truncated": truncated }).to_string())
++}
++
++fn delete(path: &str) -> Result<String, String> {
++    let p = Path::new(path);
++    if p.parent().is_none() || path.trim_end_matches(['\\', '/']).len() <= 2 {
++        return Err("Refusing to delete a drive".into());
++    }
++    let m = std::fs::symlink_metadata(p).map_err(|e| format!("{}: {}", path, e))?;
++    if m.is_dir() {
++        std::fs::remove_dir_all(p)
++    } else {
++        std::fs::remove_file(p)
++    }
++    .map_err(|e| format!("{}: {}", path, e))?;
++    Ok(format!("Deleted {}", path))
++}
++
++fn ps_str(s: &str) -> String {
++    format!("'{}'", s.replace('\'', "''"))
++}
++
++const PS_PRELUDE: &str =
++    "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; \
++     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; ";
++
++fn get(job_id: i64, path: &str) -> Result<String, String> {
++    let p = Path::new(path);
++    let m = std::fs::metadata(p).map_err(|e| format!("{}: {}", path, e))?;
++    if m.is_dir() {
++        return Err("That is a folder. Download a file.".into());
++    }
++    if m.len() > MAX_FILE {
++        return Err("The file is larger than 1 GB".into());
++    }
++    let sum = file_sha256(p)?;
++    let id = Config::get_id();
++    let ts = now().to_string();
++    let sig = device_sign(&format!("rd-file\n{}\n{}\n{}\n{}", id, job_id, sum, ts))
++        .ok_or("no device key")?;
++    let script = format!(
++        "{}Invoke-WebRequest -UseBasicParsing -Method Post -Uri {} -InFile {} -ContentType 'application/octet-stream' \
++         -Headers @{{ 'X-RD-ID' = {}; 'X-RD-Job' = '{}'; 'X-RD-TS' = '{}'; 'X-RD-SHA256' = '{}'; 'X-RD-Sig' = {} }} | Out-Null",
++        PS_PRELUDE,
++        ps_str(&format!("{}/api/agent/file", api())),
++        ps_quote(p),
++        ps_str(&id),
++        job_id,
++        ts,
++        sum,
++        ps_str(&sig)
++    );
++    let (ok, _, out) = powershell(&script, Duration::from_secs(1800));
++    if !ok {
++        return Err(format!("sending the file failed: {}", out.trim()));
++    }
++    Ok(serde_json::json!({ "name": p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "size": m.len(), "sha256": sum }).to_string())
++}
++
++fn put(b: &FsBody) -> Result<String, String> {
++    if !b.url.starts_with("/api/agent/file/") || b.sha256.len() != 64 {
++        return Err("bad upload job".into());
++    }
++    let target = Path::new(&b.path);
++    if target.exists() && !b.overwrite {
++        return Err(format!("{} already exists", b.path));
++    }
++    if let Some(dir) = target.parent() {
++        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
++    }
++    let part = PathBuf::from(format!("{}.rdpart", b.path));
++    let script = format!(
++        "{}Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile {}",
++        PS_PRELUDE,
++        ps_str(&format!("{}{}", api(), b.url)),
++        ps_quote(&part)
++    );
++    let (ok, _, out) = powershell(&script, Duration::from_secs(1800));
++    if !ok {
++        std::fs::remove_file(&part).ok();
++        return Err(format!("download failed: {}", out.trim()));
++    }
++    let got = file_sha256(&part)?;
++    if !got.eq_ignore_ascii_case(&b.sha256) {
++        std::fs::remove_file(&part).ok();
++        return Err("the file does not match the signed SHA-256".into());
++    }
++    if target.exists() {
++        std::fs::remove_file(target).map_err(|e| format!("{}: {}", b.path, e))?;
++    }
++    std::fs::rename(&part, target).map_err(|e| format!("{}: {}", b.path, e))?;
++    let size = std::fs::metadata(target)
++        .map(|m| m.len())
++        .unwrap_or_default();
++    Ok(format!("Saved {} bytes to {}", size, b.path))
++}
 diff --git a/client/src/rd/fleet.rs b/client/src/rd/fleet.rs
 new file mode 100644
-index 0000000..656c8e5
+index 0000000..72b0163
 --- /dev/null
 +++ b/client/src/rd/fleet.rs
 @@ -0,0 +1,263 @@
@@ -19525,7 +19732,7 @@ index 0000000..656c8e5
 +    b.iter().map(|x| format!("{:02x}", x)).collect()
 +}
 +
-+fn powershell(script: &str, timeout: Duration) -> (bool, i32, String) {
++pub(super) fn powershell(script: &str, timeout: Duration) -> (bool, i32, String) {
 +    let mut cmd = Command::new("powershell.exe");
 +    cmd.args([
 +        "-NoLogo",
@@ -19560,8 +19767,8 @@ index 0000000..656c8e5
 +        ts
 +    );
 +    let sig = device_sign(&msg).ok_or("no device key")?;
-+    let body = serde_json::json!({ "id": id, "ts": ts, "inventory": inventory, "sig": sig })
-+        .to_string();
++    let body =
++        serde_json::json!({ "id": id, "ts": ts, "inventory": inventory, "sig": sig }).to_string();
 +    crate::post_request_sync(format!("{}/api/agent/inventory", url), body, "")
 +        .map(|_| ())
 +        .map_err(|e| e.to_string())
@@ -19579,11 +19786,11 @@ index 0000000..656c8e5
 +    PathBuf::from(base).join("RD").join("update")
 +}
 +
-+fn ps_quote(p: &Path) -> String {
++pub(super) fn ps_quote(p: &Path) -> String {
 +    format!("'{}'", p.display().to_string().replace('\'', "''"))
 +}
 +
-+fn file_sha256(path: &Path) -> Result<String, String> {
++pub(super) fn file_sha256(path: &Path) -> Result<String, String> {
 +    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
 +    let mut h = Sha256::new();
 +    std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
@@ -19703,10 +19910,10 @@ index 0000000..656c8e5
 +}
 diff --git a/client/src/rd/inventory.ps1 b/client/src/rd/inventory.ps1
 new file mode 100644
-index 0000000..9d87d3e
+index 0000000..254beb2
 --- /dev/null
 +++ b/client/src/rd/inventory.ps1
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,98 @@
 +[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 +$ErrorActionPreference = 'SilentlyContinue'
 +$ProgressPreference = 'SilentlyContinue'
@@ -19729,11 +19936,60 @@ index 0000000..9d87d3e
 +
 +# Offline search: uses the result of Windows Update's last scan, no network.
 +$pending = -1
++$lastUpdate = $null
 +try {
 +    $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
 +    $searcher.Online = $false
 +    $pending = $searcher.Search('IsInstalled=0 and IsHidden=0').Updates.Count
++    # newest successful install (ResultCode 2 = succeeded, 3 = with errors)
++    $n = $searcher.GetTotalHistoryCount()
++    if ($n -gt 0) {
++        $lastUpdate = $searcher.QueryHistory(0, [Math]::Min($n, 200)) |
++            Where-Object { $_.Operation -eq 1 -and ($_.ResultCode -eq 2 -or $_.ResultCode -eq 3) } |
++            Sort-Object Date -Descending | Select-Object -First 1 -ExpandProperty Date
++    }
 +} catch {}
++$hotfix = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1 -ExpandProperty InstalledOn
++if ($hotfix -and (-not $lastUpdate -or $hotfix -gt $lastUpdate)) { $lastUpdate = $hotfix }
++
++# Antivirus: Defender first, then whatever Security Center knows about
++# (a third-party product turns Defender's real-time protection off).
++$av = $null
++$mp = Get-MpComputerStatus
++if ($mp -and $mp.AMServiceEnabled -and $mp.RealTimeProtectionEnabled) {
++    $av = [ordered]@{ name = 'Microsoft Defender'; enabled = $true; sig_age_days = [int]$mp.AntivirusSignatureAge }
++}
++if (-not $av) {
++    $products = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct)
++    foreach ($p in $products) {
++        # productState bits 12-13: 1 = on; bits 4-5: 0 = signatures up to date
++        $state = [int]$p.productState
++        $on = (($state -shr 12) -band 3) -eq 1
++        $old = (($state -shr 4) -band 3) -ne 0
++        if ($on -or -not $av) {
++            $av = [ordered]@{ name = [string]$p.displayName; enabled = $on; sig_age_days = $(if ($old) { 99 } else { 0 }) }
++        }
++        if ($on) { break }
++    }
++}
++if (-not $av -and $mp) {
++    $av = [ordered]@{ name = 'Microsoft Defender'; enabled = $false; sig_age_days = [int]$mp.AntivirusSignatureAge }
++}
++
++# Physical disks: Storage health, plus the drive's own SMART prediction.
++$predict = @{}
++Get-CimInstance -Namespace root/wmi -ClassName MSStorageDriver_FailurePredictStatus | ForEach-Object {
++    $predict[[string]$_.InstanceName] = [bool]$_.PredictFailure
++}
++$anyPredict = [bool]($predict.Values | Where-Object { $_ })
++$physical = @(Get-PhysicalDisk | ForEach-Object {
++    [ordered]@{
++        name   = [string]$_.FriendlyName
++        media  = [string]$_.MediaType
++        health = [string]$_.HealthStatus
++        status = [string](@($_.OperationalStatus) -join ', ')
++    }
++})
 +
 +$rebootPending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
 +    (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
@@ -19749,6 +20005,10 @@ index 0000000..9d87d3e
 +    boot_time       = if ($os.LastBootUpTime) { $os.LastBootUpTime.ToUniversalTime().ToString('o') } else { '' }
 +    pending_updates = $pending
 +    reboot_pending  = $rebootPending
++    last_update     = if ($lastUpdate) { ([datetime]$lastUpdate).ToUniversalTime().ToString('o') } else { '' }
++    antivirus       = $av
++    physical_disks  = $physical
++    smart_failure   = $anyPredict
 +    disks           = $disks
 +    software        = $software
 +} | ConvertTo-Json -Depth 4 -Compress

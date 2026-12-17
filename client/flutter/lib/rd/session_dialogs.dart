@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 
@@ -63,6 +64,24 @@ String _peerName(String peerId) {
 }
 
 // ---------- building blocks ----------
+
+/// The dialog manager only takes CustomAlertDialog; this one draws the RD
+/// card instead of upstream's AlertDialog. Escape cancels.
+class _RdDialog extends CustomAlertDialog {
+  final Widget card;
+  final VoidCallback? cancel;
+  const _RdDialog(this.card, {this.cancel}) : super(content: card);
+
+  @override
+  Widget build(BuildContext context) {
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.escape): () => cancel?.call(),
+      },
+      child: Focus(autofocus: true, child: card),
+    );
+  }
+}
 
 Widget _card({
   required String title,
@@ -184,7 +203,7 @@ void rdShowConnecting(OverlayDialogManager dm, SessionID sessionId,
       onCancel();
     }
 
-    return ValueListenableBuilder<int>(
+    return _RdDialog(ValueListenableBuilder<int>(
       valueListenable: p.step,
       builder: (context, step, _) {
         if (step >= 2) {
@@ -211,7 +230,7 @@ void rdShowConnecting(OverlayDialogManager dm, SessionID sessionId,
           actions: [_button('Cancel', cancel)],
         );
       },
-    );
+    ), cancel: cancel);
   }, tag: _connectingTag);
 }
 
@@ -244,7 +263,7 @@ void rdPasswordDialog(
     }
 
     final name = _peerName(peerId);
-    return _card(
+    return _RdDialog(_card(
       title: wrong ? 'Wrong password' : 'Password needed',
       body: [
         Text(wrong
@@ -281,7 +300,7 @@ void rdPasswordDialog(
             'If this keeps happening, restart the RD service on the device so it reports its access again.'),
       ],
       actions: [_button('Cancel', cancel), _button('Connect', submit, primary: true)],
-    );
+    ), cancel: cancel);
   });
 }
 
@@ -301,21 +320,23 @@ void rdConnectionLost(
   final lost = RdConnectProgress.of(sessionId).everConnected;
   dm.dismissAll();
   dm.show((setState, close, context) {
-    return _ConnectionLost(
+    void onClose() {
+      close();
+      closeConnection();
+    }
+
+    return _RdDialog(_ConnectionLost(
       lost: lost,
       name: _peerName(peerId),
       detail: detail,
       retryIn: retryIn,
       attempt: attempt,
-      onClose: () {
-        close();
-        closeConnection();
-      },
+      onClose: onClose,
       onReconnect: () {
         close();
         reconnectNow();
       },
-    );
+    ), cancel: onClose);
   });
 }
 
@@ -468,13 +489,13 @@ void rdWindowsSessionsDialog(OverlayDialogManager dm, SessionID sessionId,
       );
     }
 
-    return _card(
+    return _RdDialog(_card(
       title: 'Which session?',
       body: [
         Text('${_peerName(peerId)} has more than one person signed in.'),
         Column(children: [for (final s in list) row(s)]),
       ],
       actions: [_button('Cancel', cancel), _button('Connect', submit, primary: true)],
-    );
+    ), cancel: cancel);
   });
 }

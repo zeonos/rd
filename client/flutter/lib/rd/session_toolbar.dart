@@ -285,6 +285,8 @@ class _RdSessionToolbarState extends State<RdSessionToolbar> {
           ),
         ),
         const SizedBox(width: 12),
+        RdConnectionInfo(id: widget.id, ffi: ffi),
+        const SizedBox(width: 12),
         _more(),
         const SizedBox(width: 8),
         OutlinedButton(
@@ -293,6 +295,81 @@ class _RdSessionToolbarState extends State<RdSessionToolbar> {
           child: const Text('Disconnect'),
         ),
       ]),
+    );
+  }
+}
+
+/// Direct or relay, and the round trip time the peer last measured.
+class RdConnectionInfo extends StatelessWidget {
+  final String id;
+  final FFI ffi;
+  const RdConnectionInfo({Key? key, required this.id, required this.ffi})
+      : super(key: key);
+
+  static Color _delayColor(int ms) {
+    if (ms < 80) return Rd.online;
+    if (ms < 200) return const Color(0xFFB7791F);
+    return Rd.danger;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ConnectionType? type;
+    try {
+      type = ConnectionTypeState.find(id);
+    } catch (_) {}
+    return AnimatedBuilder(
+      animation: ffi.qualityMonitorModel,
+      builder: (context, _) {
+        final ms = int.tryParse(ffi.qualityMonitorModel.data.delay ?? '');
+        Widget content(String? direct) {
+          final known = direct != null && direct != kInvalidValueStr;
+          final isDirect = direct == ConnectionType.strDirect;
+          final route = !known ? 'Connecting' : (isDirect ? 'Direct' : 'Relay');
+          final tip = !known
+              ? 'Connection type not known yet'
+              : isDirect
+                  ? 'Direct connection to the device (peer to peer)'
+                  : 'Through the relay server: the device could not be reached directly';
+          return Tooltip(
+            message: ms == null ? tip : '$tip\nRound trip: $ms ms',
+            child: Container(
+              height: 36,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: Rd.mist,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: ms == null ? Rd.offline : _delayColor(ms),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(route,
+                    style: const TextStyle(
+                        fontFamily: Rd.sans,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: Rd.ink)),
+                if (ms != null) ...[
+                  const SizedBox(width: 6),
+                  Text('$ms ms',
+                      style: const TextStyle(
+                          fontFamily: Rd.mono, fontSize: 13, color: Rd.muted)),
+                ],
+              ]),
+            ),
+          );
+        }
+
+        if (type == null) return content(null);
+        return Obx(() => content(type!.direct.value));
+      },
     );
   }
 }

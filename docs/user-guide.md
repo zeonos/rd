@@ -46,6 +46,8 @@ reported to the server.
 | **Ctrl+Alt+Del** | Sends the secure attention sequence, for example to unlock a server |
 | **Scale** | **Fit window** shrinks the screen to the window. **100%** shows real pixels and you scroll. |
 | **Quality** | **Best**, **Balanced** (default) or **Fast** for slow links |
+| **Sound** | **Off** (default) or **On** |
+| **Direct / Relay** | How the session is connected: **Direct** to the device, or through the **Relay** server when it could not be reached directly, with the round trip in milliseconds. The dot is green under 80 ms, yellow under 200 ms, red above. |
 | **More** | Transfer files, run a script on this device, lock the screen, reboot |
 | **Disconnect** | Ends the session |
 
@@ -53,7 +55,15 @@ Each session opens in a tab, so you can work on several devices side by side.
 Clipboard text is synced both ways while a session is open.
 
 When a server has more than one person signed in (console plus Remote
-Desktop), RD asks which session to show.
+Desktop), RD asks **Which session?** and lists each user with the kind of
+session.
+
+While connecting, a card shows the steps (finding the device, securing the
+connection, signing in), so a stuck connection shows where it is stuck, and
+whether it goes direct or through the relay. If the device does not accept
+the saved access, **Password needed** asks for the device password for this
+one connection. If the connection drops, **Connection lost** counts down to
+the next automatic attempt; **Reconnect now** skips the wait.
 
 ### Settings
 

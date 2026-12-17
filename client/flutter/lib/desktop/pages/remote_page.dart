@@ -24,6 +24,7 @@ import '../widgets/remote_toolbar.dart';
 import '../widgets/kb_layout_type_chooser.dart';
 import '../widgets/tabbar_widget.dart';
 import 'macos_full_screen_focus_recovery.dart';
+import '../../rd/session_dialogs.dart';
 import '../../rd/session_toolbar.dart';
 
 import 'package:flutter_hbb/native/custom_cursor.dart'
@@ -193,8 +194,8 @@ class _RemotePageState extends State<RemotePage>
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
-      _ffi.dialogManager
-          .showLoading(translate('Connecting...'), onCancel: closeConnection);
+      rdShowConnecting(_ffi.dialogManager, _ffi.sessionId, widget.id,
+          closeConnection);
     });
     WakelockManager.enable(_uniqueKey);
 

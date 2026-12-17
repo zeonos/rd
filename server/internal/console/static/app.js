@@ -256,10 +256,12 @@ function devicesView(selectedId) {
     onchange: (e) => { e.target.checked ? S.selected.add(d.id) : S.selected.delete(d.id); render(); },
   })),
   h("td", {}, statusDot(d.online ? "ok" : "", d.online ? "Online" : "Offline")),
-  h("td", { class: "nowrap" }, h("strong", {}, deviceName(d)), d.alias && d.hostname ? h("div", { class: "muted" }, d.hostname) : null),
+  h("td", { class: "nowrap" }, h("strong", {}, deviceName(d)), d.kind === "server" ? h("span", { class: "tag", title: "Server: always expected online" }, "Server") : null,
+    d.alias && d.hostname ? h("div", { class: "muted" }, d.hostname) : null),
   h("td", { class: "nowrap" }, d.id),
   h("td", { class: "nowrap" }, d.group),
   h("td", {}, storageCell(d)),
+  h("td", {}, healthCell(d)),
   showSync ? h("td", {}, syncCell(d)) : null,
   h("td", { class: "opt" }, d.os || h("span", { class: "muted" }, "Not reported")),
   h("td", { class: "opt" }, d.username || ""),
@@ -268,8 +270,8 @@ function devicesView(selectedId) {
 
   const table = h("div", { class: "table-wrap" + (selectedId ? " compact" : "") }, h("table", {},
     h("thead", {}, h("tr", {}, h("th", {}, allBox), h("th", {}, "Status"), h("th", {}, "Name"), h("th", {}, "ID"),
-      h("th", {}, "Location"), h("th", {}, "Storage (free / total)"), showSync ? h("th", {}, "Syncthing") : null, h("th", { class: "opt" }, "OS"), h("th", { class: "opt" }, "User"), h("th", { class: "opt" }, "Activity"), h("th", {}, ""))),
-    h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colspan: showSync ? 11 : 10, class: "empty" },
+      h("th", {}, "Location"), h("th", {}, "Storage (free / total)"), h("th", {}, "Health"), showSync ? h("th", {}, "Syncthing") : null, h("th", { class: "opt" }, "OS"), h("th", { class: "opt" }, "User"), h("th", { class: "opt" }, "Activity"), h("th", {}, ""))),
+    h("tbody", {}, rows.length ? rows : h("tr", {}, h("td", { colspan: showSync ? 12 : 11, class: "empty" },
       S.devices.length ? "No devices match." : "No devices yet. Create an enrolment token and install the client.")))));
 
   const actions = sel.length ? [
@@ -278,12 +280,14 @@ function devicesView(selectedId) {
     h("button", { class: "btn", onclick: () => powerDialog({ devices: sel }) }, "Restart or shut down"),
     h("button", { class: "btn", onclick: () => moveDialog(sel) }, "Move"),
   ] : (typeof S.loc === "number" ? [
+    h("button", { class: "btn", onclick: () => hoursDialog(groupById(S.loc)) }, "Opening hours"),
     h("button", { class: "btn", onclick: () => runDialog({ groups: [S.loc] }) }, "Run script on location"),
   ] : []);
 
   const body = [
     h("div", { class: "head" },
-      h("div", {}, h("h1", {}, locName), h("div", { class: "sub" }, `${online} of ${list.length} online`)),
+      h("div", {}, h("h1", {}, locName), h("div", { class: "sub" }, `${online} of ${list.length} online`,
+        typeof S.loc === "number" ? locHoursNote(groupById(S.loc)) : null)),
       h("div", { class: "spacer" }), ...actions, search),
   ];
   const detail = selectedId ? S.devices.find((d) => d.id === selectedId) : null;
@@ -296,6 +300,9 @@ function deviceDetail(d) {
   const panel = h("div", {});
   const alias = h("input", { type: "text", value: d.alias, placeholder: d.hostname });
   const note = h("input", { type: "text", value: d.note });
+  const kind = h("select", {}, h("option", { value: "" }, `Decide from the OS (${d.os && /server|linux/i.test(d.os) ? "server" : "PC"})`),
+    h("option", { value: "pc" }, "PC: alert only in opening hours"), h("option", { value: "server" }, "Server: always alert"));
+  kind.value = d.kind_set || "";
   const info = h("div", { class: "panel" },
     h("div", { class: "head" }, h("h2", {}, deviceName(d)), h("div", { class: "spacer" }),
       h("button", { class: "btn link", onclick: () => go("#/devices") }, "Close")),
@@ -303,6 +310,7 @@ function deviceDetail(d) {
       h("dt", {}, "ID"), h("dd", {}, d.id),
       h("dt", {}, "Status"), h("dd", {}, d.online ? "Online" : `Offline, last seen ${ago(d.last_seen)}`),
       h("dt", {}, "Location"), h("dd", {}, d.group),
+      h("dt", {}, "Type"), h("dd", {}, d.kind === "server" ? "Server (always expected online)" : "PC (expected online in opening hours)", d.kind_set ? "" : h("span", { class: "muted" }, " from the OS")),
       h("dt", {}, "Computer"), h("dd", {}, d.hostname || "-"),
       h("dt", {}, "OS"), h("dd", {}, d.os || "-"),
       h("dt", {}, "Logged on"), h("dd", {}, d.username || "-"),
@@ -314,18 +322,20 @@ function deviceDetail(d) {
     h("div", { class: "row" },
       h("button", { class: "btn primary", onclick: () => window.open("/web/#" + encodeURIComponent(d.id), "_blank") }, "Open in browser"),
       h("button", { class: "btn", onclick: () => runDialog({ devices: [d.id] }) }, "Run script"),
+      h("button", { class: "btn", disabled: !d.online, title: d.online ? "Browse, download and upload files without a session" : "The device is offline", onclick: () => filesDialog(d) }, "Files"),
       h("button", { class: "btn", onclick: () => powerDialog({ devices: [d.id] }) }, "Restart or shut down"),
       h("button", { class: "btn", onclick: () => moveDialog([d.id]) }, "Move")));
   const edit = h("form", {
     class: "panel", onsubmit: async (e) => {
       e.preventDefault();
-      await api("PATCH", "/api/admin/devices/" + d.id, { alias: alias.value, note: note.value });
+      await api("PATCH", "/api/admin/devices/" + d.id, { alias: alias.value, note: note.value, kind: kind.value });
       toast("Saved"); await loadFleet(); render();
     },
   },
-  h("h2", {}, "Name and note"),
+  h("h2", {}, "Name, note and type"),
   h("label", { class: "field" }, h("span", {}, "Display name"), alias),
   h("label", { class: "field" }, h("span", {}, "Note"), note),
+  h("label", { class: "field" }, h("span", {}, "Type (for offline alerts)"), kind),
   h("div", { class: "row" }, h("button", { class: "btn primary", type: "submit" }, "Save"), h("div", { class: "spacer" }),
     h("button", {
       class: "btn danger", type: "button", onclick: async () => {
@@ -354,8 +364,264 @@ function deviceDetail(d) {
   const sync = d.sync && d.sync.level !== "none" ? h("div", { class: "panel" }, h("h2", {}, "Syncthing"), h("p", { class: "muted" }, "Loading")) : null;
   if (sync) api("GET", `/api/admin/devices/${d.id}/sync`).then((x) => sync.replaceChildren(...syncView(x)))
     .catch((e) => sync.replaceChildren(h("p", { class: "error" }, e.message)));
-  panel.append(info, ...(sync ? [sync] : []), edit, vars, hist, inv, pol);
+  const health = h("div", { class: "panel" }, ...healthView(d));
+  panel.append(info, health, ...(sync ? [sync] : []), edit, vars, hist, inv, pol);
   return panel;
+}
+
+// ---------- health ----------
+
+const HEALTH_DOT = { ok: "ok", warn: "wait", bad: "bad" };
+const HEALTH_TEXT = { ok: "OK", warn: "Check", bad: "Problem" };
+
+function healthCell(d) {
+  const x = d.health;
+  if (!x) return h("span", { class: "muted nowrap" }, d.online ? "Waiting for inventory" : "");
+  const issues = x.checks.filter((c) => c.status !== "ok");
+  return h("span", { class: "status", title: x.checks.map((c) => `${c.label}: ${c.detail}`).join("\n") },
+    h("span", { class: "dot " + HEALTH_DOT[x.status], "aria-hidden": "true" }),
+    issues.length ? issues.map((c) => c.label).join(", ") : HEALTH_TEXT.ok);
+}
+
+function healthView(d) {
+  const x = d.health;
+  if (!x) return [h("h2", {}, "Health"), h("p", { class: "muted" }, "No health report yet. It comes with the next inventory (every 6 hours, and a few minutes after the client starts).")];
+  return [h("div", { class: "head" }, h("h2", {}, "Health"), h("div", { class: "spacer" }), h("span", { class: "muted" }, "Checked " + ago(x.at))),
+    h("ul", { class: "checks" }, x.checks.map((c) => h("li", {},
+      h("span", { class: "dot " + HEALTH_DOT[c.status], "aria-hidden": "true" }),
+      h("div", {}, h("strong", {}, c.label), " ", h("span", { class: "tag " + (c.status === "ok" ? "ok" : c.status === "bad" ? "bad" : "warn") }, HEALTH_TEXT[c.status]),
+        h("div", { class: "muted" }, c.detail)))))];
+}
+
+// ---------- opening hours ----------
+
+const WEEK = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+function locHoursNote(g) {
+  if (!g) return null;
+  const own = g.hours, up = own ? null : inheritedHours(g);
+  const x = own || (up && up.hours);
+  return x ? h("span", { class: "muted" }, ` · Open ${hoursText(x)}`) : null;
+}
+
+function hoursText(hrs) {
+  if (!hrs) return "";
+  const open = hrs.days.map((x, i) => x ? `${WEEK[i].slice(0, 3)} ${x}` : null).filter(Boolean);
+  return open.length ? open.join(", ") : "Always closed";
+}
+
+function inheritedHours(g) {
+  for (let p = g.parent_id != null ? groupById(g.parent_id) : null; p; p = p.parent_id != null ? groupById(p.parent_id) : null) {
+    if (p.hours) return { from: p.path, hours: p.hours };
+  }
+  return null;
+}
+
+function hoursDialog(g) {
+  const cur = g.hours || { tz: "Europe/Copenhagen", days: ["", "", "", "", "", "", ""] };
+  const parent = inheritedHours(g);
+  const rows = WEEK.map((day, i) => {
+    const [a, b] = (cur.days[i] || "").split("-");
+    const from = h("input", { type: "time", value: a || "", "aria-label": day + " opens" });
+    const to = h("input", { type: "time", value: b || "", "aria-label": day + " closes" });
+    return { day, from, to, el: h("div", { class: "hours-row" }, h("span", {}, day), from, h("span", { class: "muted" }, "to"), to,
+      h("button", { class: "btn link", type: "button", onclick: () => { from.value = ""; to.value = ""; } }, "Closed")) };
+  });
+  const tz = h("input", { type: "text", value: cur.tz || "Europe/Copenhagen", spellcheck: "false" });
+  const copy = h("button", {
+    class: "btn", type: "button", onclick: () => { for (const r of rows.slice(1, 5)) { r.from.value = rows[0].from.value; r.to.value = rows[0].to.value; } },
+  }, "Copy Monday to Tue–Fri");
+  const dlg = dialog("Opening hours: " + g.path, [
+    h("p", { class: "hint" }, "PCs here are expected to be on only while the location is open. Offline alerts for PCs are sent only then, starting once it has been open as long as the offline alert delay. Servers always alert. Leave a day empty for closed; a closing time before the opening time runs past midnight."),
+    parent && !g.hours ? h("p", { class: "hint" }, `Now using the hours of ${parent.from}: ${hoursText(parent.hours)}.`) : null,
+    h("div", { class: "hours" }, rows.map((r) => r.el)),
+    h("div", { class: "row" }, copy, h("div", { class: "spacer" })),
+    h("label", { class: "field" }, h("span", {}, "Time zone"), tz),
+    g.hours ? h("button", {
+      class: "btn link", type: "button", onclick: async () => {
+        await api("PUT", `/api/admin/groups/${g.id}/hours`, { hours: null });
+        toast(parent ? "Opening hours removed; the parent location's apply" : "Opening hours removed"); dlg.close(); await loadFleet(); render();
+      },
+    }, parent ? "Use the parent location's hours" : "Remove opening hours (PCs always alert)") : null,
+  ], "Save hours", async () => {
+    const days = rows.map((r) => {
+      if (!r.from.value && !r.to.value) return "";
+      if (!r.from.value || !r.to.value) throw new Error(`${r.day}: set both times, or neither for closed`);
+      return `${r.from.value}-${r.to.value}`;
+    });
+    await api("PUT", `/api/admin/groups/${g.id}/hours`, { hours: { tz: tz.value.trim(), days } });
+    toast("Opening hours saved"); await loadFleet(); render();
+  });
+}
+
+// ---------- file browser ----------
+
+function fmtSize(n) {
+  if (n < 1024) return n + " B";
+  const u = ["KB", "MB", "GB", "TB"];
+  let i = -1;
+  do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+  return n.toFixed(n >= 100 ? 0 : 1) + " " + u[i];
+}
+
+function joinPath(dir, name) {
+  if (!dir) return name.endsWith(":") ? name + "\\" : name;
+  return dir.endsWith("\\") ? dir + name : dir + "\\" + name;
+}
+
+function parentPath(p) {
+  if (!p || /^[A-Za-z]:\\?$/.test(p)) return "";
+  const t = p.replace(/\\+$/, "");
+  const i = t.lastIndexOf("\\");
+  if (i < 0) return "";
+  const up = t.slice(0, i);
+  return /^[A-Za-z]:$/.test(up) ? up + "\\" : up;
+}
+
+// fsCall starts a file job and waits for the agent's answer.
+async function fsCall(d, req, onWait) {
+  const { job } = await api("POST", `/api/admin/devices/${d.id}/files`, req);
+  const limit = Date.now() + (req.op === "get" || req.op === "put" ? 30 * 60e3 : 150e3);
+  for (let i = 0; Date.now() < limit; i++) {
+    await new Promise((r) => setTimeout(r, i < 3 ? 600 : 1000));
+    const x = await api("GET", `/api/admin/devices/${d.id}/files/${job}`);
+    if (x.status === "success") return x;
+    if (x.status === "failed") throw new Error(x.output || "Failed");
+    if (x.status === "expired" || x.status === "cancelled") throw new Error("The PC did not answer. Is it still online?");
+    if (onWait) onWait(x.status, i);
+  }
+  throw new Error("The PC did not answer in time");
+}
+
+async function saveDownload(path, name) {
+  const res = await fetch(path, { headers: { Authorization: "Bearer " + S.token } });
+  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+  const url = URL.createObjectURL(await res.blob());
+  const a = h("a", { href: url, download: name });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60e3);
+}
+
+function filesDialog(d) {
+  let cwd = "";
+  let busy = false;
+  const status = h("p", { class: "muted", role: "status" });
+  const pathIn = h("input", { type: "text", spellcheck: "false", "aria-label": "Folder", placeholder: "This PC" });
+  const tbody = h("tbody", {});
+  const fileIn = h("input", { type: "file", multiple: true, hidden: true });
+  const say = (msg, cls) => { status.className = cls || "muted"; status.textContent = msg; };
+  const waitText = (st, i) => say(st === "queued" && i > 2 ? "Waiting for the PC to pick up the request (up to 10 seconds the first time)…" : "Working…");
+
+  const load = async (p) => {
+    if (busy) return;
+    busy = true; say("Asking the PC…");
+    try {
+      const x = await fsCall(d, { op: "list", path: p }, waitText);
+      const res = JSON.parse(x.output);
+      cwd = res.path; pathIn.value = cwd;
+      const ents = res.entries.sort((a, b) => (b.dir - a.dir) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+      tbody.replaceChildren(...(cwd ? [h("tr", { class: "click", onclick: () => load(parentPath(cwd)) }, h("td", { colspan: 4 }, h("span", { class: "ficon" }, "↰"), " .."))] : []),
+        ...ents.map((e) => {
+          const full = joinPath(cwd, e.name);
+          return h("tr", { class: e.dir ? "click" : "", onclick: e.dir ? () => load(full) : undefined },
+            h("td", {}, h("span", { class: "ficon", "aria-hidden": "true" }, e.dir ? "▸" : ""), " ", e.dir ? h("strong", {}, e.name) : e.name),
+            h("td", { class: "nowrap num" }, e.dir ? "" : fmtSize(e.size)),
+            h("td", { class: "nowrap muted" }, e.mtime ? new Date(e.mtime * 1000).toLocaleString() : ""),
+            h("td", { class: "nowrap" },
+              e.dir ? null : h("button", { class: "btn link", type: "button", onclick: (ev) => { ev.stopPropagation(); get(full, e); } }, "Download"),
+              cwd ? h("button", { class: "btn link danger", type: "button", onclick: (ev) => { ev.stopPropagation(); del(full, e); } }, "Delete") : null));
+        }));
+      if (!ents.length) tbody.append(h("tr", {}, h("td", { colspan: 4, class: "empty" }, "Empty folder")));
+      say(`${ents.length} item${ents.length === 1 ? "" : "s"}${res.truncated ? " (first 2000 shown)" : ""}`);
+    } catch (e) { say(e.message, "error"); } finally { busy = false; }
+  };
+  const get = async (full, e) => {
+    say(`Getting ${e.name} from the PC…`);
+    try {
+      const x = await fsCall(d, { op: "get", path: full }, () => say(`Getting ${e.name} from the PC…`));
+      say(`Saving ${e.name}…`);
+      await saveDownload(x.download, e.name);
+      say(`Downloaded ${e.name}`, "muted");
+    } catch (ex) { say(ex.message, "error"); }
+  };
+  const del = async (full, e) => {
+    if (!confirm(e.dir ? `Delete the folder ${full} and everything in it on ${deviceName(d)}?` : `Delete ${full} on ${deviceName(d)}?`)) return;
+    try { await fsCall(d, { op: "delete", path: full }); toast("Deleted " + e.name); load(cwd); } catch (ex) { say(ex.message, "error"); }
+  };
+  fileIn.addEventListener("change", async () => {
+    const files = [...fileIn.files];
+    fileIn.value = "";
+    if (!cwd) { say("Open a folder first", "error"); return; }
+    for (const f of files) {
+      try {
+        say(`Uploading ${f.name} to the server…`);
+        const res = await fetch("/api/admin/uploads?name=" + encodeURIComponent(f.name), { method: "POST", headers: { Authorization: "Bearer " + S.token }, body: f });
+        const up = await res.json();
+        if (!res.ok) throw new Error(up.error || `HTTP ${res.status}`);
+        const target = joinPath(cwd, f.name);
+        let overwrite = false;
+        const req = { op: "put", path: target, token: up.token };
+        say(`Sending ${f.name} to the PC…`);
+        try { await fsCall(d, req); } catch (ex) {
+          if (!/already exists/.test(ex.message) || !confirm(`${f.name} already exists in ${cwd}. Replace it?`)) throw ex;
+          overwrite = true;
+          await fsCall(d, { ...req, overwrite });
+        }
+        toast(`Uploaded ${f.name}`);
+      } catch (ex) { say(`${f.name}: ${ex.message}`, "error"); return; }
+    }
+    load(cwd);
+  });
+  const mkdir = async () => {
+    if (!cwd) { say("Open a drive or folder first", "error"); return; }
+    const name = prompt("Name of the new folder");
+    if (!name) return;
+    try { await fsCall(d, { op: "mkdir", path: joinPath(cwd, name) }); load(cwd); } catch (ex) { say(ex.message, "error"); }
+  };
+
+  const dlg = h("dialog", { class: "wide files" }, h("div", { class: "dlg" },
+    h("div", { class: "head" }, h("h2", {}, "Files on " + deviceName(d)), h("div", { class: "spacer" }),
+      h("button", { class: "btn", type: "button", onclick: () => dlg.close() }, "Close")),
+    h("form", { class: "row", onsubmit: (e) => { e.preventDefault(); load(pathIn.value.trim()); } },
+      h("button", { class: "btn", type: "button", title: "Up one folder", onclick: () => load(parentPath(cwd)) }, "Up"),
+      pathIn, h("button", { class: "btn", type: "submit" }, "Go"),
+      h("button", { class: "btn", type: "button", onclick: () => load(cwd) }, "Refresh")),
+    h("div", { class: "row" },
+      h("button", { class: "btn primary", type: "button", onclick: () => fileIn.click() }, "Upload files"), fileIn,
+      h("button", { class: "btn", type: "button", onclick: mkdir }, "New folder"), h("div", { class: "spacer" }), status),
+    h("div", { class: "table-wrap files-list" }, h("table", {},
+      h("thead", {}, h("tr", {}, h("th", {}, "Name"), h("th", {}, "Size"), h("th", {}, "Modified"), h("th", {}, ""))), tbody)),
+    h("p", { class: "hint" }, "Runs as SYSTEM on the PC, without a remote session. Files up to 1 GB; they pass through the server and are deleted there after an hour.")));
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+  load("");
+}
+
+// ---------- script templates ----------
+
+async function templatesDialog() {
+  const [list, scripts] = await Promise.all([api("GET", "/api/admin/scripts/templates"), api("GET", "/api/admin/scripts")]);
+  const have = new Set((scripts || []).map((s) => s.name.toLowerCase()));
+  const pick = h("div", { class: "templates" }, list.map((t) => h("label", { class: "template" },
+    h("input", { type: "checkbox", value: t.key, disabled: have.has(t.name.toLowerCase()) }),
+    h("div", {}, h("strong", {}, t.name), have.has(t.name.toLowerCase()) ? h("span", { class: "pill" }, "Added") : null,
+      t.run_as === "user" ? h("span", { class: "tag" }, "Logged-on user") : null,
+      h("div", { class: "muted" }, t.description),
+      t.params.length ? h("div", { class: "muted mono" }, t.params.map((p) => `$${p.name} = ${p.default}`).join(", ")) : null))));
+  dialog("Add scripts from templates", [
+    h("p", { class: "hint" }, "Ready-made scripts. They are added to your library, where you can read and change them before running."),
+    pick,
+  ], "Add selected", async () => {
+    const keys = [...pick.querySelectorAll("input:checked")].map((x) => x.value);
+    if (!keys.length) throw new Error("Choose at least one template");
+    let last = null;
+    for (const t of list.filter((x) => keys.includes(x.key))) {
+      last = await api("POST", "/api/admin/scripts", { name: t.name, description: t.description, shell: t.shell, run_as: t.run_as, timeout_sec: t.timeout_sec, body: t.body, params: t.params });
+    }
+    toast(`${keys.length} script${keys.length > 1 ? "s" : ""} added`);
+    go("#/scripts/" + last.id);
+  });
 }
 
 // ---------- variables ----------
@@ -1183,6 +1449,7 @@ async function scriptsView(id) {
       h("td", { class: "nowrap" }, ago(s.updated_at)))) : h("tr", {}, h("td", { colspan: 3, class: "empty" }, "No saved scripts. Save the ones you run often, or import an export file.")))));
   const out = [h("div", { class: "head" }, h("div", {}, h("h1", {}, "Scripts"), h("div", { class: "sub" }, "Saved scripts you can run on any device or location, by hand or on a schedule")),
     h("div", { class: "spacer" }),
+    h("button", { class: "btn", onclick: templatesDialog }, "Templates"),
     h("button", { class: "btn", onclick: importScripts }, "Import"),
     scripts.length ? h("button", { class: "btn", onclick: () => exportScripts() }, "Export all") : null,
     h("button", { class: "btn primary", onclick: () => go("#/scripts/new") }, "New script"))];

@@ -131,7 +131,8 @@ Set `ALERT_NTFY_URL` in `/opt/rd/deploy/.env` to an [ntfy](https://ntfy.sh) topi
 | Alert | Setting in `.env` (0 = off) |
 | --- | --- |
 | Every login, login lockouts, new enrolments | always on |
-| Device offline, and back online | `ALERT_OFFLINE_MINUTES` (default 10) |
+| Device offline, and back online (PCs only in their location's opening hours) | `ALERT_OFFLINE_MINUTES` (default 10) |
+| Health check turns red (antivirus, disk, Windows Update, pending restart) | always on |
 | Failed jobs, schedules that skipped devices | always on |
 | Disk below this % free, once a day per disk | `ALERT_DISK_PERCENT` (default 10) |
 | Syncthing out of sync this long, and back in sync | `ALERT_SYNC_MINUTES` (default 240) |

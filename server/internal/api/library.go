@@ -338,10 +338,13 @@ func (s *Server) adminDeviceRuns(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if runs == nil {
-		runs = []store.DeviceRun{}
+	shown := make([]store.DeviceRun, 0, len(runs))
+	for _, x := range runs {
+		if x.Kind != "fs" {
+			shown = append(shown, x)
+		}
 	}
-	writeJSON(w, http.StatusOK, runs)
+	writeJSON(w, http.StatusOK, shown)
 }
 
 // --- import / export ---

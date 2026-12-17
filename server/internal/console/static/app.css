@@ -261,3 +261,34 @@ input[type="file"] { padding: 6px 0; }
   .opt { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* health */
+ul.checks { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+ul.checks li { display: grid; grid-template-columns: 10px 1fr; gap: 10px; align-items: start; }
+ul.checks .dot { margin-top: 6px; }
+ul.checks .tag { margin-left: 4px; }
+
+/* opening hours */
+.hours { display: grid; gap: 6px; margin: 8px 0 12px; }
+.hours-row { display: grid; grid-template-columns: 110px 140px 20px 140px auto; justify-content: start; gap: 8px; align-items: center; }
+.hours-row .btn.link { justify-self: start; }
+.hours-row input { height: 34px; }
+
+/* script templates */
+.templates { display: grid; gap: 4px; max-height: 60vh; overflow: auto; }
+.template { display: grid; grid-template-columns: 18px 1fr; gap: 10px; padding: 8px; border-radius: 8px; cursor: pointer; }
+.template:hover { background: var(--bg); }
+.template input { width: 16px; height: 16px; margin-top: 3px; accent-color: var(--fjord); }
+.template .tag, .template .pill { margin-left: 6px; }
+
+/* file browser */
+dialog.files .dlg { padding: 22px; display: grid; gap: 12px; }
+dialog.files .row { align-items: center; }
+dialog.files form.row { padding: 0; }
+dialog.files form.row input[type=text] { flex: 1; min-width: 200px; font-family: var(--mono); font-size: 13px; }
+.files-list { max-height: 55vh; overflow: auto; }
+.files-list td.num { text-align: right; }
+.ficon { display: inline-block; width: 1em; color: var(--muted); }
+.btn.link.danger { color: var(--bad); margin-left: 12px; }
+dialog.files [role=status] { margin: 0; }
+.nowrap > strong + .tag { margin-left: 6px; }

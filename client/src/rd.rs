@@ -19,6 +19,8 @@ use std::collections::HashMap;
 #[cfg(windows)]
 mod agent;
 #[cfg(windows)]
+mod files;
+#[cfg(windows)]
 mod fleet;
 
 /// CI build number (`RD_BUILD`), reported so the server can roll out updates.

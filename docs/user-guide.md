@@ -139,11 +139,15 @@ The list shows every device in the selected location (and its sublocations):
   10% free.
 - **Syncthing:** in sync, how far a server has come, or what is wrong. See
   [Syncthing](syncthing.md). The column appears once a device reports.
-- **OS** and logged-on **User**.
+- **Health:** OK, or which check needs attention (antivirus, disks, Windows
+  Update, restart). Hover for the details. See [Health](#health) below.
+- **OS** and logged-on **User**. A **Server** tag marks devices that are
+  always expected online.
 
 Tick devices to **Run script**, **Restart or shut down** or **Move** all of
 them at once. With nothing ticked, **Run script on location** runs on
-everything in the selected location.
+everything in the selected location, and **Opening hours** sets when the
+location's PCs are expected to be on (see [Fewer false alarms](#fewer-false-alarms)).
 
 ### Device page
 
@@ -155,9 +159,12 @@ Click a device to open its panel.
   memory, public IP, client build, enrolled date.
 - **Open in browser** starts the browser viewer. **Run script**, **Restart or
   shut down** and **Move** (to another location) act on this device.
+  **Files** opens the [file browser](#file-browser).
+- **Health:** each check with its status and detail.
 - **Syncthing:** every folder and how far each other server has come.
-- **Name and note:** a display name (shown everywhere instead of the
-  computer name) and a free-text note.
+- **Name, note and type:** a display name (shown everywhere instead of the
+  computer name), a free-text note, and whether it is a PC or a server for
+  offline alerts (by default Windows Server and Linux count as servers).
 
 ![Device variables and script history](images/console-device-history.png)
 
@@ -171,6 +178,34 @@ Click a device to open its panel.
 - **Inventory** (every 6 hours): manufacturer, model, serial number, Windows
   build, up since, pending Windows updates, reboot pending, disks, and a
   searchable list of installed programs.
+
+### Health
+
+Each inventory (every 6 hours, and a few minutes after the client starts)
+is checked for:
+
+| Check | Yellow | Red |
+| --- | --- | --- |
+| Antivirus | definitions 3+ days old | no antivirus, real-time protection off, or definitions 7+ days old |
+| Disks | a disk reports Warning | a disk reports Unhealthy, or SMART predicts a failure |
+| Windows Update | last update 35+ days ago, or none found | last update 60+ days ago |
+| Restart | a restart has been pending 3+ days | pending 7+ days |
+
+Defender is used when it is on; otherwise the antivirus Windows Security
+Center knows about. A check that turns red sends an alert once.
+
+### File browser
+
+**Files** on the device page shows the PC's drives and folders without
+starting a session. Click a folder to open it, type a path and press **Go**,
+or use **Up**. **Download** saves a file to your computer, **Upload files**
+puts files in the open folder (asking before replacing one), and you can
+create folders and delete files or folders.
+
+It runs as SYSTEM on the PC. While it is open the PC checks for requests
+every 2 seconds, so the first answer can take up to 10 seconds and the rest
+come quickly. Files up to 1 GB; they pass through the server and are deleted
+there after an hour. File requests are not listed under Jobs.
 
 ### Jobs
 
@@ -235,10 +270,27 @@ With `ALERT_NTFY_URL` set on the server, your phone gets a push for:
 
 - every console or app login, and login lockouts
 - new enrolments
-- a device offline for 10 minutes, and back online
+- a device offline for 10 minutes, and back online (for PCs, only while
+  their location is open; see below)
+- a health check that turns red
 - failed jobs
 - a disk with less than 10% free (once a day per disk)
 - Syncthing out of sync for 4 hours, and back in sync
 - schedules that skipped devices because a variable had no value
 
 The limits are set in `/opt/rd/deploy/.env` (see [Runbook](runbook.md)).
+
+### Fewer false alarms
+
+PCs that are switched off at night and at weekends should not raise offline
+alerts. Select a location and choose **Opening hours**: set the opening and
+closing time per weekday (leave a day empty for closed; a closing time before
+the opening time runs past midnight). Sublocations without their own hours
+use their parent's.
+
+For PCs in that location, an offline alert is sent only while the location
+is open, and only once it has been open as long as the offline delay (so PCs
+booting at opening time do not alert). At closing time a PC that is still
+offline is forgotten quietly. Servers always alert. Set a device's type under
+**Name, note and type** if the guess from Windows is wrong. Locations without
+opening hours alert as before.

@@ -14625,10 +14625,10 @@ index 0000000..b7dd341
 +}
 diff --git a/client/flutter/lib/rd/session_dialogs.dart b/client/flutter/lib/rd/session_dialogs.dart
 new file mode 100644
-index 0000000..efb107b
+index 0000000..ccfa629
 --- /dev/null
 +++ b/client/flutter/lib/rd/session_dialogs.dart
-@@ -0,0 +1,480 @@
+@@ -0,0 +1,501 @@
 +// Session dialogs in the RD look: connecting with steps, password needed,
 +// connection lost with automatic retry, and the Windows session picker.
 +// Upstream code calls these from thin hooks in models/model.dart and the
@@ -14637,6 +14637,7 @@ index 0000000..efb107b
 +import 'dart:convert';
 +
 +import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
 +import 'package:flutter_hbb/common.dart';
 +import 'package:flutter_hbb/models/platform_model.dart';
 +
@@ -14694,6 +14695,24 @@ index 0000000..efb107b
 +}
 +
 +// ---------- building blocks ----------
++
++/// The dialog manager only takes CustomAlertDialog; this one draws the RD
++/// card instead of upstream's AlertDialog. Escape cancels.
++class _RdDialog extends CustomAlertDialog {
++  final Widget card;
++  final VoidCallback? cancel;
++  const _RdDialog(this.card, {this.cancel}) : super(content: card);
++
++  @override
++  Widget build(BuildContext context) {
++    return CallbackShortcuts(
++      bindings: {
++        const SingleActivator(LogicalKeyboardKey.escape): () => cancel?.call(),
++      },
++      child: Focus(autofocus: true, child: card),
++    );
++  }
++}
 +
 +Widget _card({
 +  required String title,
@@ -14815,7 +14834,7 @@ index 0000000..efb107b
 +      onCancel();
 +    }
 +
-+    return ValueListenableBuilder<int>(
++    return _RdDialog(ValueListenableBuilder<int>(
 +      valueListenable: p.step,
 +      builder: (context, step, _) {
 +        if (step >= 2) {
@@ -14842,7 +14861,7 @@ index 0000000..efb107b
 +          actions: [_button('Cancel', cancel)],
 +        );
 +      },
-+    );
++    ), cancel: cancel);
 +  }, tag: _connectingTag);
 +}
 +
@@ -14875,7 +14894,7 @@ index 0000000..efb107b
 +    }
 +
 +    final name = _peerName(peerId);
-+    return _card(
++    return _RdDialog(_card(
 +      title: wrong ? 'Wrong password' : 'Password needed',
 +      body: [
 +        Text(wrong
@@ -14912,7 +14931,7 @@ index 0000000..efb107b
 +            'If this keeps happening, restart the RD service on the device so it reports its access again.'),
 +      ],
 +      actions: [_button('Cancel', cancel), _button('Connect', submit, primary: true)],
-+    );
++    ), cancel: cancel);
 +  });
 +}
 +
@@ -14932,21 +14951,23 @@ index 0000000..efb107b
 +  final lost = RdConnectProgress.of(sessionId).everConnected;
 +  dm.dismissAll();
 +  dm.show((setState, close, context) {
-+    return _ConnectionLost(
++    void onClose() {
++      close();
++      closeConnection();
++    }
++
++    return _RdDialog(_ConnectionLost(
 +      lost: lost,
 +      name: _peerName(peerId),
 +      detail: detail,
 +      retryIn: retryIn,
 +      attempt: attempt,
-+      onClose: () {
-+        close();
-+        closeConnection();
-+      },
++      onClose: onClose,
 +      onReconnect: () {
 +        close();
 +        reconnectNow();
 +      },
-+    );
++    ), cancel: onClose);
 +  });
 +}
 +
@@ -15099,14 +15120,14 @@ index 0000000..efb107b
 +      );
 +    }
 +
-+    return _card(
++    return _RdDialog(_card(
 +      title: 'Which session?',
 +      body: [
 +        Text('${_peerName(peerId)} has more than one person signed in.'),
 +        Column(children: [for (final s in list) row(s)]),
 +      ],
 +      actions: [_button('Cancel', cancel), _button('Connect', submit, primary: true)],
-+    );
++    ), cancel: cancel);
 +  });
 +}
 diff --git a/client/flutter/lib/rd/session_toolbar.dart b/client/flutter/lib/rd/session_toolbar.dart

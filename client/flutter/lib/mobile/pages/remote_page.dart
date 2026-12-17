@@ -24,6 +24,7 @@ import '../../models/platform_model.dart';
 import '../../models/shortcut_model.dart';
 import '../../utils/image.dart';
 import '../widgets/dialog.dart';
+import '../../rd/session_dialogs.dart';
 import '../widgets/custom_scale_widget.dart';
 
 final initText = '1' * 1024;
@@ -132,8 +133,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
-      gFFI.dialogManager
-          .showLoading(translate('Connecting...'), onCancel: closeConnection);
+      rdShowConnecting(gFFI.dialogManager, gFFI.sessionId, widget.id,
+          closeConnection);
     });
     WakelockManager.enable(_uniqueKey);
     _physicalFocusNode.requestFocus();

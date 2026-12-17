@@ -58,6 +58,7 @@ flowchart LR
 | Everything you do on the server | [Runbook](docs/runbook.md) |
 | Building the server from scratch | [Server setup](docs/server-setup.md) and [firewall test](docs/firewall-test.md) |
 | Building the client, what is changed from RustDesk | [Client build](docs/client-build.md) |
+| Signing the Windows build so SmartScreen trusts it | [Code signing](docs/code-signing.md) |
 | Security model and findings | [Security review](docs/security-review.md) |
 | Before giving RD to anyone else | [Release preparation](docs/release.md) |
 

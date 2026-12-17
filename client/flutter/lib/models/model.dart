@@ -45,6 +45,7 @@ import 'input_model.dart';
 import 'platform_model.dart';
 import 'package:flutter_hbb/utils/scale.dart';
 import 'package:flutter_hbb/rd/session_toolbar.dart' show rdSessionToolbarHeight;
+import 'package:flutter_hbb/rd/session_dialogs.dart';
 
 import 'package:flutter_hbb/generated_bridge.dart'
     if (dart.library.html) 'package:flutter_hbb/web/bridge.dart';
@@ -339,12 +340,14 @@ class FfiModel with ChangeNotifier {
       } else if (name == 'set_multiple_windows_session') {
         handleMultipleWindowsSession(evt, sessionId, peerId);
       } else if (name == 'peer_info') {
+        rdSignedIn(sessionId);
         handlePeerInfo(evt, peerId, false);
       } else if (name == 'sync_peer_info') {
         handleSyncPeerInfo(evt, sessionId, peerId);
       } else if (name == 'sync_platform_additions') {
         handlePlatformAdditions(evt, sessionId, peerId);
       } else if (name == 'connection_ready') {
+        rdConnectionReady(sessionId, evt['direct'] == 'true');
         setConnectionType(peerId, evt['secure'] == 'true',
             evt['direct'] == 'true', evt['stream_type'] ?? '');
         resetRestartReconnectState();
@@ -881,8 +884,7 @@ class FfiModel with ChangeNotifier {
     final text = translate('Please select the session you want to connect to');
     final type = "";
 
-    showWindowsSessionsDialog(
-        type, title, text, dialogManager, sessionId, peerId, sessions);
+    rdWindowsSessionsDialog(dialogManager, sessionId, peerId, sessions);
   }
 
   /// Handle the message box event based on [evt] and [id].
@@ -916,11 +918,11 @@ class FfiModel with ChangeNotifier {
     }
 
     if (type == 're-input-password') {
-      wrongPasswordDialog(sessionId, dialogManager, type, title, text);
+      rdPasswordDialog(dialogManager, sessionId, peerId, wrong: true);
     } else if (type == 'input-2fa') {
       enter2FaDialog(sessionId, dialogManager);
     } else if (type == 'input-password') {
-      enterPasswordDialog(sessionId, dialogManager);
+      rdPasswordDialog(dialogManager, sessionId, peerId);
     } else if (type == 'terminal-admin-login' ||
         type == 'terminal-admin-login-request-approval') {
       enterUserLoginDialog(sessionId, dialogManager, 'terminal-admin-login-tip',
@@ -1086,11 +1088,19 @@ class FfiModel with ChangeNotifier {
           closeConnection();
         };
       }
-      msgBox(sessionId, type, title, text, link, dialogManager,
-          hasCancel: hasCancel,
-          reconnect: hasRetry ? reconnect : null,
-          reconnectTimeout: hasRetry ? _reconnects : null,
-          onSubmit: onSubmit);
+      if (hasRetry && onSubmit == null) {
+        rdConnectionLost(dialogManager, sessionId, parent.target?.id ?? '',
+            detail: translate(text),
+            retryIn: _reconnects,
+            attempt: _reconnects.bitLength,
+            reconnectNow: () => reconnect(dialogManager, sessionId, false));
+      } else {
+        msgBox(sessionId, type, title, text, link, dialogManager,
+            hasCancel: hasCancel,
+            reconnect: hasRetry ? reconnect : null,
+            reconnectTimeout: hasRetry ? _reconnects : null,
+            onSubmit: onSubmit);
+      }
     }
     _timer?.cancel();
     if (hasRetry) {
@@ -1123,8 +1133,8 @@ class FfiModel with ChangeNotifier {
     bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
     clearPermissions();
     dialogManager.dismissAll();
-    dialogManager.showLoading(translate('Connecting...'),
-        onCancel: closeConnection);
+    rdShowConnecting(
+        dialogManager, sessionId, parent.target?.id ?? '', closeConnection);
   }
 
   Future<void> showRelayHintDialog(

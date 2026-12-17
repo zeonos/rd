@@ -12701,18 +12701,30 @@ index 6440e55..14c4f7a 100644
      } catch (e) {
        debugPrintStack(label: '$e');
 diff --git a/client/flutter/lib/desktop/pages/remote_page.dart b/client/flutter/lib/desktop/pages/remote_page.dart
-index 15a6ce6..51d99cf 100644
+index 15a6ce6..dc85c72 100644
 --- a/client/flutter/lib/desktop/pages/remote_page.dart
 +++ b/client/flutter/lib/desktop/pages/remote_page.dart
-@@ -24,6 +24,7 @@ import '../widgets/remote_toolbar.dart';
+@@ -24,6 +24,8 @@ import '../widgets/remote_toolbar.dart';
  import '../widgets/kb_layout_type_chooser.dart';
  import '../widgets/tabbar_widget.dart';
  import 'macos_full_screen_focus_recovery.dart';
++import '../../rd/session_dialogs.dart';
 +import '../../rd/session_toolbar.dart';
  
  import 'package:flutter_hbb/native/custom_cursor.dart'
      if (dart.library.html) 'package:flutter_hbb/web/custom_cursor.dart';
-@@ -785,7 +786,7 @@ class _RemotePageState extends State<RemotePage>
+@@ -192,8 +194,8 @@ class _RemotePageState extends State<RemotePage>
+     );
+     WidgetsBinding.instance.addPostFrameCallback((_) {
+       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+-      _ffi.dialogManager
+-          .showLoading(translate('Connecting...'), onCancel: closeConnection);
++      rdShowConnecting(_ffi.dialogManager, _ffi.sessionId, widget.id,
++          closeConnection);
+     });
+     WakelockManager.enable(_uniqueKey);
+ 
+@@ -785,7 +787,7 @@ class _RemotePageState extends State<RemotePage>
                // Use Overlay to enable rebuild every time on menu button click.
                // Hide toolbar when relative mouse mode is active to prevent
                // cursor from escaping to toolbar area.
@@ -12721,7 +12733,7 @@ index 15a6ce6..51d99cf 100644
                    ? const Offstage()
                    : _ffi.ffiModel.pi.isSet.isTrue
                        ? Overlay(initialEntries: [
-@@ -801,7 +802,9 @@ class _RemotePageState extends State<RemotePage>
+@@ -801,7 +803,9 @@ class _RemotePageState extends State<RemotePage>
  
      return Scaffold(
        backgroundColor: Theme.of(context).colorScheme.background,
@@ -12732,7 +12744,7 @@ index 15a6ce6..51d99cf 100644
          final imageReady = _ffi.ffiModel.pi.isSet.isTrue &&
              _ffi.ffiModel.waitForFirstImage.isFalse;
          if (imageReady) {
-@@ -826,7 +829,8 @@ class _RemotePageState extends State<RemotePage>
+@@ -826,7 +830,8 @@ class _RemotePageState extends State<RemotePage>
            // The toolbar's block state won't work properly when reconnecting, but that's okay.
            return bodyWidget();
          }
@@ -12782,19 +12794,118 @@ index fbf8825..6bc9ba1 100644
      return WillPopScope(
          onWillPop: () async {
            if (_selectedIndex != 0) {
+diff --git a/client/flutter/lib/mobile/pages/remote_page.dart b/client/flutter/lib/mobile/pages/remote_page.dart
+index f41ee48..01f3e90 100644
+--- a/client/flutter/lib/mobile/pages/remote_page.dart
++++ b/client/flutter/lib/mobile/pages/remote_page.dart
+@@ -24,6 +24,7 @@ import '../../models/platform_model.dart';
+ import '../../models/shortcut_model.dart';
+ import '../../utils/image.dart';
+ import '../widgets/dialog.dart';
++import '../../rd/session_dialogs.dart';
+ import '../widgets/custom_scale_widget.dart';
+ 
+ final initText = '1' * 1024;
+@@ -132,8 +133,8 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
+     );
+     WidgetsBinding.instance.addPostFrameCallback((_) {
+       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
+-      gFFI.dialogManager
+-          .showLoading(translate('Connecting...'), onCancel: closeConnection);
++      rdShowConnecting(gFFI.dialogManager, gFFI.sessionId, widget.id,
++          closeConnection);
+     });
+     WakelockManager.enable(_uniqueKey);
+     _physicalFocusNode.requestFocus();
 diff --git a/client/flutter/lib/models/model.dart b/client/flutter/lib/models/model.dart
-index c3e917b..8295332 100644
+index c3e917b..1a4e078 100644
 --- a/client/flutter/lib/models/model.dart
 +++ b/client/flutter/lib/models/model.dart
-@@ -44,6 +44,7 @@ import '../common/widgets/dialog.dart';
+@@ -44,6 +44,8 @@ import '../common/widgets/dialog.dart';
  import 'input_model.dart';
  import 'platform_model.dart';
  import 'package:flutter_hbb/utils/scale.dart';
 +import 'package:flutter_hbb/rd/session_toolbar.dart' show rdSessionToolbarHeight;
++import 'package:flutter_hbb/rd/session_dialogs.dart';
  
  import 'package:flutter_hbb/generated_bridge.dart'
      if (dart.library.html) 'package:flutter_hbb/web/bridge.dart';
-@@ -2331,7 +2332,10 @@ class CanvasModel with ChangeNotifier {
+@@ -338,12 +340,14 @@ class FfiModel with ChangeNotifier {
+       } else if (name == 'set_multiple_windows_session') {
+         handleMultipleWindowsSession(evt, sessionId, peerId);
+       } else if (name == 'peer_info') {
++        rdSignedIn(sessionId);
+         handlePeerInfo(evt, peerId, false);
+       } else if (name == 'sync_peer_info') {
+         handleSyncPeerInfo(evt, sessionId, peerId);
+       } else if (name == 'sync_platform_additions') {
+         handlePlatformAdditions(evt, sessionId, peerId);
+       } else if (name == 'connection_ready') {
++        rdConnectionReady(sessionId, evt['direct'] == 'true');
+         setConnectionType(peerId, evt['secure'] == 'true',
+             evt['direct'] == 'true', evt['stream_type'] ?? '');
+         resetRestartReconnectState();
+@@ -880,8 +884,7 @@ class FfiModel with ChangeNotifier {
+     final text = translate('Please select the session you want to connect to');
+     final type = "";
+ 
+-    showWindowsSessionsDialog(
+-        type, title, text, dialogManager, sessionId, peerId, sessions);
++    rdWindowsSessionsDialog(dialogManager, sessionId, peerId, sessions);
+   }
+ 
+   /// Handle the message box event based on [evt] and [id].
+@@ -915,11 +918,11 @@ class FfiModel with ChangeNotifier {
+     }
+ 
+     if (type == 're-input-password') {
+-      wrongPasswordDialog(sessionId, dialogManager, type, title, text);
++      rdPasswordDialog(dialogManager, sessionId, peerId, wrong: true);
+     } else if (type == 'input-2fa') {
+       enter2FaDialog(sessionId, dialogManager);
+     } else if (type == 'input-password') {
+-      enterPasswordDialog(sessionId, dialogManager);
++      rdPasswordDialog(dialogManager, sessionId, peerId);
+     } else if (type == 'terminal-admin-login' ||
+         type == 'terminal-admin-login-request-approval') {
+       enterUserLoginDialog(sessionId, dialogManager, 'terminal-admin-login-tip',
+@@ -1085,11 +1088,19 @@ class FfiModel with ChangeNotifier {
+           closeConnection();
+         };
+       }
+-      msgBox(sessionId, type, title, text, link, dialogManager,
+-          hasCancel: hasCancel,
+-          reconnect: hasRetry ? reconnect : null,
+-          reconnectTimeout: hasRetry ? _reconnects : null,
+-          onSubmit: onSubmit);
++      if (hasRetry && onSubmit == null) {
++        rdConnectionLost(dialogManager, sessionId, parent.target?.id ?? '',
++            detail: translate(text),
++            retryIn: _reconnects,
++            attempt: _reconnects.bitLength,
++            reconnectNow: () => reconnect(dialogManager, sessionId, false));
++      } else {
++        msgBox(sessionId, type, title, text, link, dialogManager,
++            hasCancel: hasCancel,
++            reconnect: hasRetry ? reconnect : null,
++            reconnectTimeout: hasRetry ? _reconnects : null,
++            onSubmit: onSubmit);
++      }
+     }
+     _timer?.cancel();
+     if (hasRetry) {
+@@ -1122,8 +1133,8 @@ class FfiModel with ChangeNotifier {
+     bind.sessionReconnect(sessionId: sessionId, forceRelay: forceRelay);
+     clearPermissions();
+     dialogManager.dismissAll();
+-    dialogManager.showLoading(translate('Connecting...'),
+-        onCancel: closeConnection);
++    rdShowConnecting(
++        dialogManager, sessionId, parent.target?.id ?? '', closeConnection);
+   }
+ 
+   Future<void> showRelayHintDialog(
+@@ -2331,7 +2342,10 @@ class CanvasModel with ChangeNotifier {
    static double get rightToEdge =>
        isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.right : 0;
    static double get topToEdge => isDesktop
@@ -14512,12 +14623,519 @@ index 0000000..b7dd341
 +    );
 +  }
 +}
+diff --git a/client/flutter/lib/rd/session_dialogs.dart b/client/flutter/lib/rd/session_dialogs.dart
+new file mode 100644
+index 0000000..ccfa629
+--- /dev/null
++++ b/client/flutter/lib/rd/session_dialogs.dart
+@@ -0,0 +1,501 @@
++// Session dialogs in the RD look: connecting with steps, password needed,
++// connection lost with automatic retry, and the Windows session picker.
++// Upstream code calls these from thin hooks in models/model.dart and the
++// remote pages; everything else about the session stays upstream's.
++import 'dart:async';
++import 'dart:convert';
++
++import 'package:flutter/material.dart';
++import 'package:flutter/services.dart';
++import 'package:flutter_hbb/common.dart';
++import 'package:flutter_hbb/models/platform_model.dart';
++
++import 'theme.dart';
++
++const _connectingTag = 'rd-connecting';
++
++/// Where a connection attempt has got to, per session.
++class RdConnectProgress {
++  /// 0 = finding the device, 1 = signing in, 2 = connected.
++  final ValueNotifier<int> step = ValueNotifier(0);
++  final ValueNotifier<bool?> direct = ValueNotifier(null);
++
++  /// The session was up at least once, so a later error is a lost connection.
++  bool everConnected = false;
++
++  static final Map<String, RdConnectProgress> _all = {};
++
++  static RdConnectProgress of(SessionID sessionId) =>
++      _all.putIfAbsent(sessionId.toString(), () => RdConnectProgress());
++
++  static void remove(SessionID sessionId) => _all.remove(sessionId.toString());
++
++  void reset() {
++    step.value = 0;
++    direct.value = null;
++  }
++}
++
++/// Hook: the transport is up (upstream's `connection_ready` event).
++void rdConnectionReady(SessionID sessionId, bool direct) {
++  final p = RdConnectProgress.of(sessionId);
++  p.direct.value = direct;
++  if (p.step.value < 1) p.step.value = 1;
++}
++
++/// Hook: the peer accepted the login (upstream's `peer_info` event).
++void rdSignedIn(SessionID sessionId) {
++  final p = RdConnectProgress.of(sessionId);
++  p.everConnected = true;
++  p.step.value = 2;
++}
++
++/// The device's alias, or the computer name from the last connection, in
++/// capitals like the rest of RD; the ID before either is known.
++String _peerName(String peerId) {
++  try {
++    final alias = bind.mainGetPeerOptionSync(id: peerId, key: 'alias');
++    if (alias.isNotEmpty) return alias.toUpperCase();
++    final config = jsonDecode(bind.mainGetPeerSync(id: peerId));
++    final host = config['info']['hostname'];
++    if (host is String && host.isNotEmpty) return host.toUpperCase();
++  } catch (_) {}
++  return peerId;
++}
++
++// ---------- building blocks ----------
++
++/// The dialog manager only takes CustomAlertDialog; this one draws the RD
++/// card instead of upstream's AlertDialog. Escape cancels.
++class _RdDialog extends CustomAlertDialog {
++  final Widget card;
++  final VoidCallback? cancel;
++  const _RdDialog(this.card, {this.cancel}) : super(content: card);
++
++  @override
++  Widget build(BuildContext context) {
++    return CallbackShortcuts(
++      bindings: {
++        const SingleActivator(LogicalKeyboardKey.escape): () => cancel?.call(),
++      },
++      child: Focus(autofocus: true, child: card),
++    );
++  }
++}
++
++Widget _card({
++  required String title,
++  required List<Widget> body,
++  required List<Widget> actions,
++}) {
++  return Center(
++    child: Material(
++      color: Colors.white,
++      elevation: 12,
++      shadowColor: const Color(0x590E1A1D),
++      borderRadius: BorderRadius.circular(14),
++      child: Container(
++        width: 420,
++        padding: const EdgeInsets.fromLTRB(26, 24, 26, 20),
++        child: DefaultTextStyle(
++          style: const TextStyle(
++              fontFamily: Rd.sans, fontSize: 14, color: Rd.body, height: 1.45),
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.stretch,
++            children: [
++              Text(title,
++                  style: const TextStyle(
++                      fontFamily: Rd.sans,
++                      fontSize: 19,
++                      fontWeight: FontWeight.w600,
++                      color: Rd.ink)),
++              for (final w in body) ...[const SizedBox(height: 14), w],
++              const SizedBox(height: 18),
++              Row(mainAxisAlignment: MainAxisAlignment.end, children: [
++                for (var i = 0; i < actions.length; i++) ...[
++                  if (i > 0) const SizedBox(width: 8),
++                  actions[i],
++                ]
++              ]),
++            ],
++          ),
++        ),
++      ),
++    ),
++  );
++}
++
++Widget _button(String label, VoidCallback onPressed, {bool primary = false}) {
++  final size = const MaterialStatePropertyAll(Size(0, 38));
++  return primary
++      ? ElevatedButton(
++          style: Rd.primary.copyWith(minimumSize: size),
++          onPressed: onPressed,
++          child: Text(label))
++      : OutlinedButton(
++          style: Rd.secondary.copyWith(minimumSize: size),
++          onPressed: onPressed,
++          child: Text(label));
++}
++
++Widget _spinner() => const SizedBox(
++      width: 18,
++      height: 18,
++      child: CircularProgressIndicator(
++          strokeWidth: 3,
++          color: Rd.fjord,
++          backgroundColor: Rd.line),
++    );
++
++Widget _muted(String text) => Text(text,
++    style: const TextStyle(fontFamily: Rd.sans, fontSize: 13, color: Rd.muted));
++
++Widget _stepRow(String label, int state) {
++  // state: 0 = not yet, 1 = now, 2 = done
++  final Widget lead = state == 2
++      ? const Icon(Icons.check, size: 18, color: Rd.online)
++      : state == 1
++          ? _spinner()
++          : SizedBox(
++              width: 18,
++              child: Center(
++                child: Container(
++                  width: 6,
++                  height: 6,
++                  decoration: const BoxDecoration(
++                      color: Rd.lineStrong, shape: BoxShape.circle),
++                ),
++              ),
++            );
++  return Row(children: [
++    lead,
++    const SizedBox(width: 10),
++    Text(label,
++        style: TextStyle(
++            fontFamily: Rd.sans,
++            fontSize: 14,
++            fontWeight: state == 1 ? FontWeight.w500 : FontWeight.w400,
++            color: state == 1
++                ? Rd.ink
++                : state == 2
++                    ? Rd.muted
++                    : Rd.offline)),
++  ]);
++}
++
++// ---------- connecting ----------
++
++/// Shows the connecting card for a session (replaces upstream's spinner).
++void rdShowConnecting(OverlayDialogManager dm, SessionID sessionId,
++    String peerId, VoidCallback onCancel,
++    {bool signingIn = false}) {
++  final p = RdConnectProgress.of(sessionId);
++  if (signingIn) {
++    if (p.step.value < 1) p.step.value = 1;
++  } else {
++    p.reset();
++  }
++  dm.dismissByTag(_connectingTag);
++  dm.show((setState, close, context) {
++    void cancel() {
++      dm.dismissAll();
++      onCancel();
++    }
++
++    return _RdDialog(ValueListenableBuilder<int>(
++      valueListenable: p.step,
++      builder: (context, step, _) {
++        if (step >= 2) {
++          // Signed in: the session takes over.
++          scheduleMicrotask(() => dm.dismissByTag(_connectingTag));
++        }
++        final relay = p.direct.value == false;
++        return _card(
++          title: 'Connecting to ${_peerName(peerId)}',
++          body: [
++            Column(children: [
++              _stepRow(step >= 1 ? 'Found the device' : 'Finding the device',
++                  step >= 1 ? 2 : 1),
++              const SizedBox(height: 10),
++              _stepRow('Securing the connection', step >= 1 ? 2 : 0),
++              const SizedBox(height: 10),
++              _stepRow('Signing in', step >= 2 ? 2 : (step == 1 ? 1 : 0)),
++            ]),
++            if (step >= 1)
++              _muted(relay
++                  ? 'Through the relay server'
++                  : 'Direct connection to the device'),
++          ],
++          actions: [_button('Cancel', cancel)],
++        );
++      },
++    ), cancel: cancel);
++  }, tag: _connectingTag);
++}
++
++// ---------- password needed ----------
++
++/// Asks for the device password when the unattended access was refused.
++void rdPasswordDialog(
++    OverlayDialogManager dm, SessionID sessionId, String peerId,
++    {bool wrong = false}) {
++  final controller = TextEditingController();
++  dm.dismissAll();
++  dm.show((setState, close, context) {
++    void cancel() {
++      close();
++      closeConnection();
++    }
++
++    void submit() {
++      final pw = controller.text.trim();
++      if (pw.isEmpty) return;
++      bind.sessionLogin(
++          sessionId: sessionId,
++          osUsername: '',
++          osPassword: '',
++          password: pw,
++          remember: false);
++      close();
++      rdShowConnecting(dm, sessionId, peerId, closeConnection,
++          signingIn: true);
++    }
++
++    final name = _peerName(peerId);
++    return _RdDialog(_card(
++      title: wrong ? 'Wrong password' : 'Password needed',
++      body: [
++        Text(wrong
++            ? '$name did not accept that password. Try again.'
++            : '$name did not accept the saved access. Type the device password to connect this once.'),
++        Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
++          const Text('Device password',
++              style: TextStyle(
++                  fontFamily: Rd.sans,
++                  fontSize: 14,
++                  fontWeight: FontWeight.w500,
++                  color: Rd.ink)),
++          const SizedBox(height: 6),
++          TextField(
++            controller: controller,
++            obscureText: true,
++            autofocus: true,
++            onSubmitted: (_) => submit(),
++            style: const TextStyle(fontFamily: Rd.sans, fontSize: 16),
++            decoration: InputDecoration(
++              isDense: true,
++              contentPadding:
++                  const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
++              enabledBorder: OutlineInputBorder(
++                  borderRadius: BorderRadius.circular(8),
++                  borderSide: const BorderSide(color: Rd.lineStrong)),
++              focusedBorder: OutlineInputBorder(
++                  borderRadius: BorderRadius.circular(8),
++                  borderSide: const BorderSide(color: Rd.fjord, width: 2)),
++            ),
++          ),
++        ]),
++        _muted(
++            'If this keeps happening, restart the RD service on the device so it reports its access again.'),
++      ],
++      actions: [_button('Cancel', cancel), _button('Connect', submit, primary: true)],
++    ), cancel: cancel);
++  });
++}
++
++// ---------- connection lost ----------
++
++/// Connection lost, with upstream's automatic retry shown as a countdown.
++/// [retryIn] is the delay upstream's timer will wait; [attempt] counts from 1.
++void rdConnectionLost(
++  OverlayDialogManager dm,
++  SessionID sessionId,
++  String peerId, {
++  required String detail,
++  required int retryIn,
++  required int attempt,
++  required VoidCallback reconnectNow,
++}) {
++  final lost = RdConnectProgress.of(sessionId).everConnected;
++  dm.dismissAll();
++  dm.show((setState, close, context) {
++    void onClose() {
++      close();
++      closeConnection();
++    }
++
++    return _RdDialog(_ConnectionLost(
++      lost: lost,
++      name: _peerName(peerId),
++      detail: detail,
++      retryIn: retryIn,
++      attempt: attempt,
++      onClose: onClose,
++      onReconnect: () {
++        close();
++        reconnectNow();
++      },
++    ), cancel: onClose);
++  });
++}
++
++class _ConnectionLost extends StatefulWidget {
++  final bool lost;
++  final String name;
++  final String detail;
++  final int retryIn;
++  final int attempt;
++  final VoidCallback onClose;
++  final VoidCallback onReconnect;
++  const _ConnectionLost({
++    required this.lost,
++    required this.name,
++    required this.detail,
++    required this.retryIn,
++    required this.attempt,
++    required this.onClose,
++    required this.onReconnect,
++  });
++
++  @override
++  State<_ConnectionLost> createState() => _ConnectionLostState();
++}
++
++class _ConnectionLostState extends State<_ConnectionLost> {
++  late int _left = widget.retryIn;
++  Timer? _tick;
++
++  @override
++  void initState() {
++    super.initState();
++    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
++      if (!mounted) return;
++      setState(() => _left = _left > 0 ? _left - 1 : 0);
++    });
++  }
++
++  @override
++  void dispose() {
++    _tick?.cancel();
++    super.dispose();
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final retry = _left > 0
++        ? 'Trying again in $_left s (attempt ${widget.attempt})'
++        : 'Trying again (attempt ${widget.attempt})';
++    return _card(
++      title: widget.lost ? 'Connection lost' : 'Can\'t reach ${widget.name}',
++      body: [
++        Text(widget.lost
++            ? '${widget.name} stopped answering. It may be restarting, or its network dropped.'
++            : 'It may be switched off, asleep or without network.'),
++        Container(
++          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
++          decoration: BoxDecoration(
++              color: Rd.mist, borderRadius: BorderRadius.circular(8)),
++          child: Row(children: [
++            _spinner(),
++            const SizedBox(width: 10),
++            Expanded(child: Text(retry)),
++          ]),
++        ),
++        if (widget.detail.isNotEmpty) _muted(widget.detail),
++      ],
++      actions: [
++        _button('Close', widget.onClose),
++        _button('Reconnect now', widget.onReconnect, primary: true),
++      ],
++    );
++  }
++}
++
++// ---------- Windows session picker ----------
++
++/// Picks a Windows session when more than one user is signed in.
++void rdWindowsSessionsDialog(OverlayDialogManager dm, SessionID sessionId,
++    String peerId, String sessions) {
++  List<dynamic> list = [];
++  try {
++    list = json.decode(sessions);
++  } catch (_) {}
++  if (list.isEmpty) return;
++  var selected = list.first['sid'].toString();
++  dm.dismissAll();
++  dm.show((setState, close, context) {
++    void submit() {
++      bind.sessionSendSelectedSessionId(sessionId: sessionId, sid: selected);
++      close();
++      rdShowConnecting(dm, sessionId, peerId, closeConnection,
++          signingIn: true);
++    }
++
++    void cancel() {
++      close();
++      closeConnection();
++    }
++
++    Widget row(dynamic s) {
++      final sid = s['sid'].toString();
++      final name = (s['name'] ?? '').toString();
++      // Upstream names look like "user (Console)" or "user (RDP)".
++      var user = name, kind = '';
++      final m = RegExp(r'^(.*?)\s*\((.*)\)\s*$').firstMatch(name);
++      if (m != null) {
++        user = m.group(1)!;
++        kind = m.group(2)!;
++      }
++      final on = sid == selected;
++      return Padding(
++        padding: const EdgeInsets.only(bottom: 8),
++        child: Material(
++          color: on ? Rd.selected : Colors.white,
++          shape: RoundedRectangleBorder(
++            borderRadius: BorderRadius.circular(10),
++            side: BorderSide(color: on ? Rd.fjord : Rd.line),
++          ),
++          child: InkWell(
++            borderRadius: BorderRadius.circular(10),
++            onTap: () => setState(() => selected = sid),
++            onDoubleTap: () {
++              selected = sid;
++              submit();
++            },
++            child: Padding(
++              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
++              child: Row(children: [
++                Icon(on ? Icons.radio_button_checked : Icons.radio_button_off,
++                    size: 20, color: on ? Rd.fjord : Rd.muted),
++                const SizedBox(width: 12),
++                Expanded(
++                  child: Column(
++                      crossAxisAlignment: CrossAxisAlignment.start,
++                      children: [
++                        Text(user.isEmpty ? 'Session $sid' : user,
++                            style: const TextStyle(
++                                fontFamily: Rd.sans,
++                                fontSize: 15,
++                                fontWeight: FontWeight.w500,
++                                color: Rd.ink)),
++                        if (kind.isNotEmpty) _muted(kind),
++                      ]),
++                ),
++              ]),
++            ),
++          ),
++        ),
++      );
++    }
++
++    return _RdDialog(_card(
++      title: 'Which session?',
++      body: [
++        Text('${_peerName(peerId)} has more than one person signed in.'),
++        Column(children: [for (final s in list) row(s)]),
++      ],
++      actions: [_button('Cancel', cancel), _button('Connect', submit, primary: true)],
++    ), cancel: cancel);
++  });
++}
 diff --git a/client/flutter/lib/rd/session_toolbar.dart b/client/flutter/lib/rd/session_toolbar.dart
 new file mode 100644
-index 0000000..273a15c
+index 0000000..a73730c
 --- /dev/null
 +++ b/client/flutter/lib/rd/session_toolbar.dart
-@@ -0,0 +1,305 @@
+@@ -0,0 +1,382 @@
 +// Fixed toolbar above the remote screen: screens, Ctrl+Alt+Del, scale,
 +// quality, sound, and the less frequent actions under More.
 +import 'package:flutter/material.dart';
@@ -14805,6 +15423,8 @@ index 0000000..273a15c
 +          ),
 +        ),
 +        const SizedBox(width: 12),
++        RdConnectionInfo(id: widget.id, ffi: ffi),
++        const SizedBox(width: 12),
 +        _more(),
 +        const SizedBox(width: 8),
 +        OutlinedButton(
@@ -14813,6 +15433,81 @@ index 0000000..273a15c
 +          child: const Text('Disconnect'),
 +        ),
 +      ]),
++    );
++  }
++}
++
++/// Direct or relay, and the round trip time the peer last measured.
++class RdConnectionInfo extends StatelessWidget {
++  final String id;
++  final FFI ffi;
++  const RdConnectionInfo({Key? key, required this.id, required this.ffi})
++      : super(key: key);
++
++  static Color _delayColor(int ms) {
++    if (ms < 80) return Rd.online;
++    if (ms < 200) return const Color(0xFFB7791F);
++    return Rd.danger;
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    ConnectionType? type;
++    try {
++      type = ConnectionTypeState.find(id);
++    } catch (_) {}
++    return AnimatedBuilder(
++      animation: ffi.qualityMonitorModel,
++      builder: (context, _) {
++        final ms = int.tryParse(ffi.qualityMonitorModel.data.delay ?? '');
++        Widget content(String? direct) {
++          final known = direct != null && direct != kInvalidValueStr;
++          final isDirect = direct == ConnectionType.strDirect;
++          final route = !known ? 'Connecting' : (isDirect ? 'Direct' : 'Relay');
++          final tip = !known
++              ? 'Connection type not known yet'
++              : isDirect
++                  ? 'Direct connection to the device (peer to peer)'
++                  : 'Through the relay server: the device could not be reached directly';
++          return Tooltip(
++            message: ms == null ? tip : '$tip\nRound trip: $ms ms',
++            child: Container(
++              height: 36,
++              padding: const EdgeInsets.symmetric(horizontal: 10),
++              decoration: BoxDecoration(
++                color: Rd.mist,
++                borderRadius: BorderRadius.circular(8),
++              ),
++              child: Row(mainAxisSize: MainAxisSize.min, children: [
++                Container(
++                  width: 8,
++                  height: 8,
++                  decoration: BoxDecoration(
++                    shape: BoxShape.circle,
++                    color: ms == null ? Rd.offline : _delayColor(ms),
++                  ),
++                ),
++                const SizedBox(width: 8),
++                Text(route,
++                    style: const TextStyle(
++                        fontFamily: Rd.sans,
++                        fontSize: 13,
++                        fontWeight: FontWeight.w600,
++                        color: Rd.ink)),
++                if (ms != null) ...[
++                  const SizedBox(width: 6),
++                  Text('$ms ms',
++                      style: const TextStyle(
++                          fontFamily: Rd.mono, fontSize: 13, color: Rd.muted)),
++                ],
++              ]),
++            ),
++          );
++        }
++
++        if (type == null) return content(null);
++        return Obx(() => content(type!.direct.value));
++      },
 +    );
 +  }
 +}
@@ -18158,10 +18853,10 @@ index f6e48a1..2a72a6d 100644
  #[cfg(not(any(
 diff --git a/client/src/rd.rs b/client/src/rd.rs
 new file mode 100644
-index 0000000..f88e96a
+index 0000000..e54ee26
 --- /dev/null
 +++ b/client/src/rd.rs
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,113 @@
 +//! RD fork additions to the RustDesk client.
 +//!
 +//! Upstream files only get one-line hooks marked `// RD:` that call into this
@@ -18182,6 +18877,8 @@ index 0000000..f88e96a
 +
 +#[cfg(windows)]
 +mod agent;
++#[cfg(windows)]
++mod files;
 +#[cfg(windows)]
 +mod fleet;
 +
@@ -18275,10 +18972,10 @@ index 0000000..f88e96a
 +}
 diff --git a/client/src/rd/agent.rs b/client/src/rd/agent.rs
 new file mode 100644
-index 0000000..76a2110
+index 0000000..fd62b7c
 --- /dev/null
 +++ b/client/src/rd/agent.rs
-@@ -0,0 +1,458 @@
+@@ -0,0 +1,467 @@
 +//! RD job runner (Windows service only).
 +//!
 +//! Polls the RD API server for jobs, runs scripts and power actions, and
@@ -18389,7 +19086,7 @@ index 0000000..76a2110
 +    thread::sleep(Duration::from_secs(20));
 +    loop {
 +        let wait = match poll_once(&key) {
-+            Ok(after) => after.clamp(5, 300),
++            Ok(after) => after.clamp(1, 300),
 +            Err(e) => {
 +                hbb_common::throttled_log!(
 +                    Duration::from_secs(600),
@@ -18468,6 +19165,15 @@ index 0000000..76a2110
 +            "Running as the logged-on user is not supported by this client version yet. Use SYSTEM.".to_owned(),
 +        ),
 +        "script" => run_script(&job),
++        "fs" => {
++            // Own thread: a large transfer must not hold up other jobs.
++            let (id, job_id, body) = (id.to_owned(), job.job_id, job.body.clone());
++            thread::spawn(move || {
++                let (ok, code, out) = super::files::run(job_id, &body);
++                report(&id, job_id, ok, code, &out);
++            });
++            return;
++        }
 +        "power" => {
 +            // Report first: the machine may be gone a few seconds later.
 +            let (ok, code, out) = prepare_power(&job.action);
@@ -18737,9 +19443,205 @@ index 0000000..76a2110
 +        log::error!("RD agent: {} failed to start: {}", action, e);
 +    }
 +}
+diff --git a/client/src/rd/files.rs b/client/src/rd/files.rs
+new file mode 100644
+index 0000000..6193edc
+--- /dev/null
++++ b/client/src/rd/files.rs
+@@ -0,0 +1,190 @@
++//! File browser jobs ("fs") from the console: list a folder, send a file to
++//! the server, fetch a file from it, create a folder, delete. They run as
++//! SYSTEM like scripts and are signed by the job key like every job.
++//! Transfers use PowerShell's Invoke-WebRequest, like updates, so they go
++//! through the same TLS and proxy settings.
++//!
++//! The protocol matches `server/internal/api/files.go`.
++
++use super::agent::{api, device_sign, now};
++use super::fleet::{file_sha256, powershell, ps_quote};
++use hbb_common::config::Config;
++use serde::Deserialize;
++use std::{
++    path::{Path, PathBuf},
++    time::{Duration, UNIX_EPOCH},
++};
++
++const MAX_ENTRIES: usize = 2000;
++const MAX_FILE: u64 = 1 << 30;
++
++#[derive(Deserialize)]
++struct FsBody {
++    op: String,
++    #[serde(default)]
++    path: String,
++    #[serde(default)]
++    url: String,
++    #[serde(default)]
++    sha256: String,
++    #[serde(default)]
++    overwrite: bool,
++}
++
++/// Runs a file job; returns (ok, exit code, output) like a script.
++pub fn run(job_id: i64, body: &str) -> (bool, i32, String) {
++    let b: FsBody = match serde_json::from_str(body) {
++        Ok(b) => b,
++        Err(e) => return (false, -1, format!("bad file job: {}", e)),
++    };
++    let res = match b.op.as_str() {
++        "list" => list(&b.path),
++        "get" => get(job_id, &b.path),
++        "put" => put(&b),
++        "mkdir" => std::fs::create_dir_all(&b.path)
++            .map(|_| format!("Created {}", b.path))
++            .map_err(|e| e.to_string()),
++        "delete" => delete(&b.path),
++        other => Err(format!("unknown file operation {}", other)),
++    };
++    match res {
++        Ok(out) => (true, 0, out),
++        Err(e) => (false, 1, e),
++    }
++}
++
++fn mtime(m: &std::fs::Metadata) -> i64 {
++    m.modified()
++        .ok()
++        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
++        .map(|d| d.as_secs() as i64)
++        .unwrap_or_default()
++}
++
++fn list(path: &str) -> Result<String, String> {
++    if path.trim().is_empty() {
++        // "This PC": the drives
++        let mut entries = Vec::new();
++        for c in b'A'..=b'Z' {
++            let root = format!("{}:\\", c as char);
++            if Path::new(&root).exists() {
++                entries.push(serde_json::json!({ "name": format!("{}:", c as char), "dir": true, "size": 0, "mtime": 0 }));
++            }
++        }
++        return Ok(serde_json::json!({ "path": "", "entries": entries }).to_string());
++    }
++    let mut dir = PathBuf::from(path);
++    if path.len() == 2 && path.ends_with(':') {
++        dir = PathBuf::from(format!("{}\\", path));
++    }
++    let rd = std::fs::read_dir(&dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
++    let mut entries = Vec::new();
++    let mut truncated = false;
++    for e in rd.flatten() {
++        if entries.len() >= MAX_ENTRIES {
++            truncated = true;
++            break;
++        }
++        let name = e.file_name().to_string_lossy().into_owned();
++        let (is_dir, size, mt) = match e.metadata() {
++            Ok(m) => (m.is_dir(), if m.is_dir() { 0 } else { m.len() }, mtime(&m)),
++            Err(_) => (false, 0, 0),
++        };
++        entries.push(serde_json::json!({ "name": name, "dir": is_dir, "size": size, "mtime": mt }));
++    }
++    Ok(serde_json::json!({ "path": dir.display().to_string(), "entries": entries, "truncated": truncated }).to_string())
++}
++
++fn delete(path: &str) -> Result<String, String> {
++    let p = Path::new(path);
++    if p.parent().is_none() || path.trim_end_matches(['\\', '/']).len() <= 2 {
++        return Err("Refusing to delete a drive".into());
++    }
++    let m = std::fs::symlink_metadata(p).map_err(|e| format!("{}: {}", path, e))?;
++    if m.is_dir() {
++        std::fs::remove_dir_all(p)
++    } else {
++        std::fs::remove_file(p)
++    }
++    .map_err(|e| format!("{}: {}", path, e))?;
++    Ok(format!("Deleted {}", path))
++}
++
++fn ps_str(s: &str) -> String {
++    format!("'{}'", s.replace('\'', "''"))
++}
++
++const PS_PRELUDE: &str =
++    "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; \
++     [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; ";
++
++fn get(job_id: i64, path: &str) -> Result<String, String> {
++    let p = Path::new(path);
++    let m = std::fs::metadata(p).map_err(|e| format!("{}: {}", path, e))?;
++    if m.is_dir() {
++        return Err("That is a folder. Download a file.".into());
++    }
++    if m.len() > MAX_FILE {
++        return Err("The file is larger than 1 GB".into());
++    }
++    let sum = file_sha256(p)?;
++    let id = Config::get_id();
++    let ts = now().to_string();
++    let sig = device_sign(&format!("rd-file\n{}\n{}\n{}\n{}", id, job_id, sum, ts))
++        .ok_or("no device key")?;
++    let script = format!(
++        "{}Invoke-WebRequest -UseBasicParsing -Method Post -Uri {} -InFile {} -ContentType 'application/octet-stream' \
++         -Headers @{{ 'X-RD-ID' = {}; 'X-RD-Job' = '{}'; 'X-RD-TS' = '{}'; 'X-RD-SHA256' = '{}'; 'X-RD-Sig' = {} }} | Out-Null",
++        PS_PRELUDE,
++        ps_str(&format!("{}/api/agent/file", api())),
++        ps_quote(p),
++        ps_str(&id),
++        job_id,
++        ts,
++        sum,
++        ps_str(&sig)
++    );
++    let (ok, _, out) = powershell(&script, Duration::from_secs(1800));
++    if !ok {
++        return Err(format!("sending the file failed: {}", out.trim()));
++    }
++    Ok(serde_json::json!({ "name": p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), "size": m.len(), "sha256": sum }).to_string())
++}
++
++fn put(b: &FsBody) -> Result<String, String> {
++    if !b.url.starts_with("/api/agent/file/") || b.sha256.len() != 64 {
++        return Err("bad upload job".into());
++    }
++    let target = Path::new(&b.path);
++    if target.exists() && !b.overwrite {
++        return Err(format!("{} already exists", b.path));
++    }
++    if let Some(dir) = target.parent() {
++        std::fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
++    }
++    let part = PathBuf::from(format!("{}.rdpart", b.path));
++    let script = format!(
++        "{}Invoke-WebRequest -UseBasicParsing -Uri {} -OutFile {}",
++        PS_PRELUDE,
++        ps_str(&format!("{}{}", api(), b.url)),
++        ps_quote(&part)
++    );
++    let (ok, _, out) = powershell(&script, Duration::from_secs(1800));
++    if !ok {
++        std::fs::remove_file(&part).ok();
++        return Err(format!("download failed: {}", out.trim()));
++    }
++    let got = file_sha256(&part)?;
++    if !got.eq_ignore_ascii_case(&b.sha256) {
++        std::fs::remove_file(&part).ok();
++        return Err("the file does not match the signed SHA-256".into());
++    }
++    if target.exists() {
++        std::fs::remove_file(target).map_err(|e| format!("{}: {}", b.path, e))?;
++    }
++    std::fs::rename(&part, target).map_err(|e| format!("{}: {}", b.path, e))?;
++    let size = std::fs::metadata(target)
++        .map(|m| m.len())
++        .unwrap_or_default();
++    Ok(format!("Saved {} bytes to {}", size, b.path))
++}
 diff --git a/client/src/rd/fleet.rs b/client/src/rd/fleet.rs
 new file mode 100644
-index 0000000..656c8e5
+index 0000000..72b0163
 --- /dev/null
 +++ b/client/src/rd/fleet.rs
 @@ -0,0 +1,263 @@
@@ -18830,7 +19732,7 @@ index 0000000..656c8e5
 +    b.iter().map(|x| format!("{:02x}", x)).collect()
 +}
 +
-+fn powershell(script: &str, timeout: Duration) -> (bool, i32, String) {
++pub(super) fn powershell(script: &str, timeout: Duration) -> (bool, i32, String) {
 +    let mut cmd = Command::new("powershell.exe");
 +    cmd.args([
 +        "-NoLogo",
@@ -18865,8 +19767,8 @@ index 0000000..656c8e5
 +        ts
 +    );
 +    let sig = device_sign(&msg).ok_or("no device key")?;
-+    let body = serde_json::json!({ "id": id, "ts": ts, "inventory": inventory, "sig": sig })
-+        .to_string();
++    let body =
++        serde_json::json!({ "id": id, "ts": ts, "inventory": inventory, "sig": sig }).to_string();
 +    crate::post_request_sync(format!("{}/api/agent/inventory", url), body, "")
 +        .map(|_| ())
 +        .map_err(|e| e.to_string())
@@ -18884,11 +19786,11 @@ index 0000000..656c8e5
 +    PathBuf::from(base).join("RD").join("update")
 +}
 +
-+fn ps_quote(p: &Path) -> String {
++pub(super) fn ps_quote(p: &Path) -> String {
 +    format!("'{}'", p.display().to_string().replace('\'', "''"))
 +}
 +
-+fn file_sha256(path: &Path) -> Result<String, String> {
++pub(super) fn file_sha256(path: &Path) -> Result<String, String> {
 +    let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
 +    let mut h = Sha256::new();
 +    std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;
@@ -19008,10 +19910,10 @@ index 0000000..656c8e5
 +}
 diff --git a/client/src/rd/inventory.ps1 b/client/src/rd/inventory.ps1
 new file mode 100644
-index 0000000..9d87d3e
+index 0000000..254beb2
 --- /dev/null
 +++ b/client/src/rd/inventory.ps1
-@@ -0,0 +1,45 @@
+@@ -0,0 +1,98 @@
 +[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 +$ErrorActionPreference = 'SilentlyContinue'
 +$ProgressPreference = 'SilentlyContinue'
@@ -19034,11 +19936,60 @@ index 0000000..9d87d3e
 +
 +# Offline search: uses the result of Windows Update's last scan, no network.
 +$pending = -1
++$lastUpdate = $null
 +try {
 +    $searcher = (New-Object -ComObject Microsoft.Update.Session).CreateUpdateSearcher()
 +    $searcher.Online = $false
 +    $pending = $searcher.Search('IsInstalled=0 and IsHidden=0').Updates.Count
++    # newest successful install (ResultCode 2 = succeeded, 3 = with errors)
++    $n = $searcher.GetTotalHistoryCount()
++    if ($n -gt 0) {
++        $lastUpdate = $searcher.QueryHistory(0, [Math]::Min($n, 200)) |
++            Where-Object { $_.Operation -eq 1 -and ($_.ResultCode -eq 2 -or $_.ResultCode -eq 3) } |
++            Sort-Object Date -Descending | Select-Object -First 1 -ExpandProperty Date
++    }
 +} catch {}
++$hotfix = Get-HotFix | Where-Object { $_.InstalledOn } | Sort-Object InstalledOn -Descending | Select-Object -First 1 -ExpandProperty InstalledOn
++if ($hotfix -and (-not $lastUpdate -or $hotfix -gt $lastUpdate)) { $lastUpdate = $hotfix }
++
++# Antivirus: Defender first, then whatever Security Center knows about
++# (a third-party product turns Defender's real-time protection off).
++$av = $null
++$mp = Get-MpComputerStatus
++if ($mp -and $mp.AMServiceEnabled -and $mp.RealTimeProtectionEnabled) {
++    $av = [ordered]@{ name = 'Microsoft Defender'; enabled = $true; sig_age_days = [int]$mp.AntivirusSignatureAge }
++}
++if (-not $av) {
++    $products = @(Get-CimInstance -Namespace root/SecurityCenter2 -ClassName AntiVirusProduct)
++    foreach ($p in $products) {
++        # productState bits 12-13: 1 = on; bits 4-5: 0 = signatures up to date
++        $state = [int]$p.productState
++        $on = (($state -shr 12) -band 3) -eq 1
++        $old = (($state -shr 4) -band 3) -ne 0
++        if ($on -or -not $av) {
++            $av = [ordered]@{ name = [string]$p.displayName; enabled = $on; sig_age_days = $(if ($old) { 99 } else { 0 }) }
++        }
++        if ($on) { break }
++    }
++}
++if (-not $av -and $mp) {
++    $av = [ordered]@{ name = 'Microsoft Defender'; enabled = $false; sig_age_days = [int]$mp.AntivirusSignatureAge }
++}
++
++# Physical disks: Storage health, plus the drive's own SMART prediction.
++$predict = @{}
++Get-CimInstance -Namespace root/wmi -ClassName MSStorageDriver_FailurePredictStatus | ForEach-Object {
++    $predict[[string]$_.InstanceName] = [bool]$_.PredictFailure
++}
++$anyPredict = [bool]($predict.Values | Where-Object { $_ })
++$physical = @(Get-PhysicalDisk | ForEach-Object {
++    [ordered]@{
++        name   = [string]$_.FriendlyName
++        media  = [string]$_.MediaType
++        health = [string]$_.HealthStatus
++        status = [string](@($_.OperationalStatus) -join ', ')
++    }
++})
 +
 +$rebootPending = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or
 +    (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired') -or
@@ -19054,6 +20005,10 @@ index 0000000..9d87d3e
 +    boot_time       = if ($os.LastBootUpTime) { $os.LastBootUpTime.ToUniversalTime().ToString('o') } else { '' }
 +    pending_updates = $pending
 +    reboot_pending  = $rebootPending
++    last_update     = if ($lastUpdate) { ([datetime]$lastUpdate).ToUniversalTime().ToString('o') } else { '' }
++    antivirus       = $av
++    physical_disks  = $physical
++    smart_failure   = $anyPredict
 +    disks           = $disks
 +    software        = $software
 +} | ConvertTo-Json -Depth 4 -Compress

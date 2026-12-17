@@ -189,6 +189,56 @@ jobs:
           $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
           Set-Content -NoNewline -Path ../dist/rd/rd-version.txt -Value $ver
 
+      # Code signing, so SmartScreen and antivirus trust RD.exe. Runs only when
+      # it is set up (docs/code-signing.md); unsigned builds work as before.
+      - name: Sign (Azure Artifact Signing)
+        if: ${{ vars.AZURE_SIGNING_ACCOUNT != '' }}
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}\dist\rd
+          files-folder-filter: exe,dll
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          description: RD
+          description-url: ${{ vars.RD_PUBLIC_URL || 'https://github.com/zeonos/rd' }}
+
+      - name: Sign (certificate file)
+        if: ${{ vars.AZURE_SIGNING_ACCOUNT == '' }}
+        working-directory: .
+        shell: pwsh
+        env:
+          PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+        run: |
+          if (-not $env:PFX_BASE64) { Write-Host "No signing set up: the build is unsigned."; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP 'sign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          try {
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+            $files = Get-ChildItem dist/rd -Recurse -Include *.exe, *.dll | ForEach-Object FullName
+            & $signtool.FullName sign /fd SHA256 /td SHA256 /tr http://timestamp.digicert.com /f $pfx /p $env:PFX_PASSWORD /d RD $files
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed ($LASTEXITCODE)" }
+          } finally { Remove-Item $pfx -Force }
+
+      - name: Check signature
+        working-directory: .
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature dist/rd/RD.exe
+          if ($s.Status -eq 'Valid') {
+            Write-Host "RD.exe is signed by $($s.SignerCertificate.Subject)"
+          } else {
+            Write-Host "::notice::RD.exe is not signed ($($s.Status)). See docs/code-signing.md."
+          }
+
       - name: Package
         working-directory: .
         shell: pwsh

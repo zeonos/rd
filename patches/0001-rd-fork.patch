@@ -12808,10 +12808,10 @@ index c3e917b..8295332 100644
        isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 diff --git a/client/flutter/lib/rd/actions.dart b/client/flutter/lib/rd/actions.dart
 new file mode 100644
-index 0000000..6a2096d
+index 0000000..6ceebc7
 --- /dev/null
 +++ b/client/flutter/lib/rd/actions.dart
-@@ -0,0 +1,248 @@
+@@ -0,0 +1,426 @@
 +// Device actions that go through the RD server's job queue: run a script,
 +// reboot, shut down. They work without a session and queue for offline devices.
 +import 'dart:async';
@@ -13060,12 +13060,190 @@ index 0000000..6a2096d
 +    );
 +  }
 +}
++
++/// Asks for a new display name. Returns true when it changed.
++Future<bool> rdRenameDevice(BuildContext context,
++    {required String deviceId,
++    required String alias,
++    required String hostname}) async {
++  final ctl = TextEditingController(text: alias);
++  String? error;
++  var saving = false;
++  final ok = await showDialog<bool>(
++    context: context,
++    builder: (ctx) => StatefulBuilder(builder: (ctx, setState) {
++      Future<void> save() async {
++        setState(() {
++          saving = true;
++          error = null;
++        });
++        try {
++          await RdApi.rename(deviceId, ctl.text.trim());
++          if (ctx.mounted) Navigator.of(ctx).pop(true);
++        } catch (e) {
++          setState(() {
++            saving = false;
++            error = '$e';
++          });
++        }
++      }
++
++      return AlertDialog(
++        title: const Text('Rename'),
++        content: SizedBox(
++          width: 380,
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              TextField(
++                controller: ctl,
++                autofocus: true,
++                decoration: InputDecoration(
++                  labelText: 'Display name',
++                  hintText: hostname.toUpperCase(),
++                ),
++                onSubmitted: (_) => saving ? null : save(),
++              ),
++              const SizedBox(height: 8),
++              Text(
++                  'Shown in the app and the console. Leave it empty to show the computer name${hostname.isEmpty ? '' : ' ($hostname)'}.',
++                  style: const TextStyle(fontSize: 13, color: Rd.muted)),
++              if (error != null)
++                Padding(
++                    padding: const EdgeInsets.only(top: 8),
++                    child: Text(error!,
++                        style: const TextStyle(color: Rd.danger))),
++            ],
++          ),
++        ),
++        actions: [
++          TextButton(
++              onPressed: () => Navigator.of(ctx).pop(false),
++              child: const Text('Cancel')),
++          ElevatedButton(
++              style: Rd.primary,
++              onPressed: saving ? null : save,
++              child: const Text('Save')),
++        ],
++      );
++    }),
++  );
++  if (ok == true) _snack(context, 'Renamed.');
++  return ok == true;
++}
++
++/// Asks for a location. Returns true when the device moved.
++Future<bool> rdMoveDevice(BuildContext context,
++    {required String deviceId,
++    required String name,
++    required String location}) async {
++  List<String> locations = [];
++  try {
++    locations = await RdApi.locations();
++  } catch (_) {}
++  if (!context.mounted) return false;
++  final ctl = TextEditingController(
++      text: location == RdApi.unassigned ? '' : location);
++  String? error;
++  var saving = false;
++  final ok = await showDialog<bool>(
++    context: context,
++    builder: (ctx) => StatefulBuilder(builder: (ctx, setState) {
++      Future<void> save() async {
++        setState(() {
++          saving = true;
++          error = null;
++        });
++        try {
++          await RdApi.move(deviceId, ctl.text.trim());
++          if (ctx.mounted) Navigator.of(ctx).pop(true);
++        } catch (e) {
++          setState(() {
++            saving = false;
++            error = '$e';
++          });
++        }
++      }
++
++      final q = ctl.text.trim().toLowerCase();
++      final matches = locations
++          .where((l) => q.isEmpty || l.toLowerCase().contains(q))
++          .toList();
++      return AlertDialog(
++        title: Text('Move $name'),
++        content: SizedBox(
++          width: 420,
++          child: Column(
++            mainAxisSize: MainAxisSize.min,
++            crossAxisAlignment: CrossAxisAlignment.start,
++            children: [
++              TextField(
++                controller: ctl,
++                autofocus: true,
++                decoration: const InputDecoration(
++                  labelText: 'Location',
++                  hintText: 'Pick one below, or type a new one like Branches/North',
++                ),
++                onChanged: (_) => setState(() {}),
++                onSubmitted: (_) => saving ? null : save(),
++              ),
++              const SizedBox(height: 12),
++              ConstrainedBox(
++                constraints: const BoxConstraints(maxHeight: 240),
++                child: ListView(
++                  shrinkWrap: true,
++                  children: [
++                    for (final l in matches)
++                      ListTile(
++                        dense: true,
++                        title: Text(l),
++                        selected: l == ctl.text.trim(),
++                        selectedColor: Rd.fjord,
++                        onTap: () => setState(() => ctl.text = l),
++                      ),
++                    ListTile(
++                      dense: true,
++                      title: const Text('Unassigned',
++                          style: TextStyle(color: Rd.muted)),
++                      onTap: () => setState(() => ctl.text = ''),
++                    ),
++                  ],
++                ),
++              ),
++              if (ctl.text.trim().isNotEmpty &&
++                  !locations.contains(ctl.text.trim()))
++                Text('“${ctl.text.trim()}” is new and will be created.',
++                    style: const TextStyle(fontSize: 13, color: Rd.muted)),
++              if (error != null)
++                Padding(
++                    padding: const EdgeInsets.only(top: 8),
++                    child: Text(error!,
++                        style: const TextStyle(color: Rd.danger))),
++            ],
++          ),
++        ),
++        actions: [
++          TextButton(
++              onPressed: () => Navigator.of(ctx).pop(false),
++              child: const Text('Cancel')),
++          ElevatedButton(
++              style: Rd.primary,
++              onPressed: saving ? null : save,
++              child: const Text('Move')),
++        ],
++      );
++    }),
++  );
++  if (ok == true) _snack(context, 'Moved $name.');
++  return ok == true;
++}
 diff --git a/client/flutter/lib/rd/api.dart b/client/flutter/lib/rd/api.dart
 new file mode 100644
-index 0000000..62360d8
+index 0000000..bbad31e
 --- /dev/null
 +++ b/client/flutter/lib/rd/api.dart
-@@ -0,0 +1,186 @@
+@@ -0,0 +1,209 @@
 +// Client for the RD server's console API, used with the viewer's login token.
 +import 'dart:convert';
 +
@@ -13110,9 +13288,11 @@ index 0000000..62360d8
 +    this.build = 0,
 +  });
 +
-+  String get name => alias.isNotEmpty
-+      ? alias
-+      : (hostname.isNotEmpty ? hostname : id);
++  /// Shown in capitals, like Windows computer names, however it was typed.
++  String get name => (alias.isNotEmpty
++          ? alias
++          : (hostname.isNotEmpty ? hostname : id))
++      .toUpperCase();
 +
 +  /// "Unassigned" for devices without a location.
 +  String get location => group.isEmpty ? RdApi.unassigned : group;
@@ -13178,10 +13358,12 @@ index 0000000..62360d8
 +    final uri = Uri.parse('$base$path');
 +    final headers = getHttpHeaders();
 +    headers['Content-Type'] = 'application/json';
++    final payload = body == null ? null : jsonEncode(body);
 +    final resp = method == 'GET'
 +        ? await http.get(uri, headers: headers)
-+        : await http.post(uri,
-+            headers: headers, body: body == null ? null : jsonEncode(body));
++        : method == 'PUT'
++            ? await http.put(uri, headers: headers, body: payload)
++            : await http.post(uri, headers: headers, body: payload);
 +    final text = decode_http_response(resp);
 +    dynamic data;
 +    try {
@@ -13205,6 +13387,25 @@ index 0000000..62360d8
 +        .map((e) => RdDevice.fromJson(Map<String, dynamic>.from(e as Map)))
 +        .toList();
 +  }
++
++  /// Location paths from the console, sorted.
++  static Future<List<String>> locations() async {
++    final data = await _send('GET', '/api/admin/groups');
++    final list = ((data as List?) ?? [])
++        .map((e) => ((e as Map)['path'] ?? '').toString())
++        .where((p) => p.isNotEmpty)
++        .toList();
++    list.sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
++    return list;
++  }
++
++  /// Display name ('' = use the computer name).
++  static Future<void> rename(String deviceId, String alias) =>
++      _send('PUT', '/api/admin/devices/$deviceId', body: {'alias': alias});
++
++  /// Location path; a new path is created. '' = unassigned.
++  static Future<void> move(String deviceId, String group) =>
++      _send('PUT', '/api/admin/devices/$deviceId', body: {'group': group});
 +
 +  static Future<List<RdScript>> scripts() async {
 +    final data = await _send('GET', '/api/admin/scripts');
@@ -13254,10 +13455,10 @@ index 0000000..62360d8
 +}
 diff --git a/client/flutter/lib/rd/home.dart b/client/flutter/lib/rd/home.dart
 new file mode 100644
-index 0000000..474e622
+index 0000000..0d027ed
 --- /dev/null
 +++ b/client/flutter/lib/rd/home.dart
-@@ -0,0 +1,615 @@
+@@ -0,0 +1,639 @@
 +// Home screen: devices from the RD server, grouped by location.
 +import 'dart:async';
 +
@@ -13842,6 +14043,30 @@ index 0000000..474e622
 +                                action: 'shutdown',
 +                                online: d.online))),
 +                  ]),
++                  const SizedBox(height: 8),
++                  Row(children: [
++                    Expanded(
++                        child: _action(Icons.edit_outlined, 'Rename',
++                            () async {
++                      if (await rdRenameDevice(context,
++                          deviceId: d.id,
++                          alias: d.alias,
++                          hostname: d.hostname)) {
++                        _load();
++                      }
++                    })),
++                    const SizedBox(width: 8),
++                    Expanded(
++                        child: _action(Icons.drive_file_move_outline, 'Move',
++                            () async {
++                      if (await rdMoveDevice(context,
++                          deviceId: d.id,
++                          name: d.name,
++                          location: d.location)) {
++                        _load();
++                      }
++                    })),
++                  ]),
 +                  const SizedBox(height: 24),
 +                  _fact('Location', d.location),
 +                  _fact('System', d.os),
@@ -14289,12 +14514,12 @@ index 0000000..b7dd341
 +}
 diff --git a/client/flutter/lib/rd/session_toolbar.dart b/client/flutter/lib/rd/session_toolbar.dart
 new file mode 100644
-index 0000000..899fd26
+index 0000000..273a15c
 --- /dev/null
 +++ b/client/flutter/lib/rd/session_toolbar.dart
-@@ -0,0 +1,280 @@
+@@ -0,0 +1,305 @@
 +// Fixed toolbar above the remote screen: screens, Ctrl+Alt+Del, scale,
-+// quality, and the less frequent actions under More.
++// quality, sound, and the less frequent actions under More.
 +import 'package:flutter/material.dart';
 +import 'package:flutter_hbb/common.dart';
 +import 'package:flutter_hbb/common/shared_state.dart';
@@ -14329,6 +14554,8 @@ index 0000000..899fd26
 +class _RdSessionToolbarState extends State<RdSessionToolbar> {
 +  String _scale = '';
 +  String _quality = '';
++  bool _muted = true;
++  static const _muteOption = 'disable-audio';
 +
 +  FFI get ffi => widget.ffi;
 +
@@ -14341,12 +14568,29 @@ index 0000000..899fd26
 +  Future<void> _readSettings() async {
 +    final s = await bind.sessionGetViewStyle(sessionId: ffi.sessionId) ?? '';
 +    final q = await bind.sessionGetImageQuality(sessionId: ffi.sessionId) ?? '';
++    // Every session starts without sound; the Sound toggle turns it on.
++    if (!bind.sessionGetToggleOptionSync(
++        sessionId: ffi.sessionId, arg: _muteOption)) {
++      await bind.sessionToggleOption(
++          sessionId: ffi.sessionId, value: _muteOption);
++    }
 +    if (mounted) {
 +      setState(() {
 +        _scale = s;
 +        _quality = q;
++        _muted = true;
 +      });
 +    }
++  }
++
++  Future<void> _setSound(bool on) async {
++    final muted = bind.sessionGetToggleOptionSync(
++        sessionId: ffi.sessionId, arg: _muteOption);
++    if (muted == on) {
++      await bind.sessionToggleOption(
++          sessionId: ffi.sessionId, value: _muteOption);
++    }
++    if (mounted) setState(() => _muted = !on);
 +  }
 +
 +  Future<void> _setScale(String v) async {
@@ -14550,6 +14794,12 @@ index 0000000..899fd26
 +                    () => _setQuality(kRemoteImageQualityBalanced)),
 +                _Seg('Fast', _quality == kRemoteImageQualityLow,
 +                    () => _setQuality(kRemoteImageQualityLow)),
++              ]),
++              const SizedBox(width: 20),
++              _label('Sound'),
++              _segments([
++                _Seg('Off', _muted, () => _setSound(false)),
++                _Seg('On', !_muted, () => _setSound(true)),
 +              ]),
 +            ]),
 +          ),
@@ -17819,6 +18069,35 @@ z{yMOPxYj!G+<$9}7p=WRVJ&g4Yfkt4<tC(}!w!WIzOe`he=R_dUxPf=is<=gFn{K5
 ztCq}tw+x}7dlC7e39;+#VDdykR$2IY^M$ezwS}K~`T6sM+G<L|&%E~8n}70o;MYPa
 d8U5eD+vev@e&)5@0iyaH{9gqBGu+AD{{Z!3BDnwn
 
+diff --git a/client/src/client.rs b/client/src/client.rs
+index ea71ca4..e0e22c6 100644
+--- a/client/src/client.rs
++++ b/client/src/client.rs
+@@ -4720,6 +4720,13 @@ pub async fn handle_hash(
+             lc.write().unwrap().password_source = PasswordSource::SharedAb(shared_password);
+         }
+     }
++    // personal ab password
++    // RD: the server's address book holds the device's current unattended
++    // hash, so it goes before the password saved for this peer, which is
++    // stale once the device is reinstalled and gets a new password.
++    if password.is_empty() {
++        try_get_password_from_personal_ab(lc.clone(), &mut password);
++    }
+     // peer config password
+     if password.is_empty() {
+         password = lc.read().unwrap().config.password.clone();
+@@ -4727,10 +4734,6 @@ pub async fn handle_hash(
+             lc.write().unwrap().password_source = Default::default();
+         }
+     }
+-    // personal ab password
+-    if password.is_empty() {
+-        try_get_password_from_personal_ab(lc.clone(), &mut password);
+-    }
+ 
+     if password.is_empty() {
+         let p = crate::ui_interface::get_builtin_option(keys::OPTION_DEFAULT_CONNECT_PASSWORD);
 diff --git a/client/src/common.rs b/client/src/common.rs
 index 4bc5bc2..e465f87 100644
 --- a/client/src/common.rs

@@ -43,6 +43,7 @@ type Group struct {
 	Name     string
 	ParentID *int64
 	Path     string // full path joined with "/", filled by List/Get
+	Hours    string // opening hours JSON (see api.Hours); "" = not set
 }
 
 type Device struct {
@@ -76,6 +77,8 @@ type Device struct {
 	Disks       string     // JSON array from the last inventory: [{name,label,size,free}]
 	Sync        string     // JSON Syncthing report from the agent; "" = none yet
 	SyncAt      *time.Time // when it was reported
+	Kind        string     // "server", "pc" or "" (decided from the OS)
+	Health      string     // JSON health summary from the last inventory; "" = none
 }
 
 // Online reports whether the device sent a heartbeat recently.
@@ -118,6 +121,7 @@ type Store interface {
 	JobStore
 	FleetStore
 	LibraryStore
+	ExtrasStore
 	Close()
 
 	// Users

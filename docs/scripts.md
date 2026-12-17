@@ -11,6 +11,12 @@ Every run is logged with its exit code, output and the values it used.
 ![Scripts and schedules](images/console-scripts.png)
 
 - **New script** opens the editor.
+- **Templates** adds ready-made scripts to your library: clean up temp files,
+  install Windows updates, reset the Microsoft Store, reset game launchers
+  (Steam, Epic, EA app, Battle.net, Ubisoft Connect), restart Syncthing, last
+  restart and uptime, repair Windows files (DISM + SFC) and refresh the
+  network. They are ordinary scripts once added: read them, change them,
+  schedule them.
 - **Import** loads scripts from an export file. **Export all** saves every
   script to one JSON file.
 - A **Scheduled** tag marks scripts that have a schedule.

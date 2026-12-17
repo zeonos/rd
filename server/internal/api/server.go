@@ -59,6 +59,7 @@ type Server struct {
 	diskAlerts  map[string]time.Time  // device+disk -> last low-disk alert
 	syncSince   map[string]time.Time  // device -> first report out of sync
 	syncAlerted map[string]bool       // device -> out-of-sync alert sent
+	fastPoll    map[string]time.Time  // device -> poll quickly until (file browser in use)
 
 	mux *http.ServeMux
 }
@@ -135,6 +136,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/admin/groups", s.requireAdmin(s.adminCreateGroup))
 	m.HandleFunc("PATCH /api/admin/groups/{id}", s.requireAdmin(s.adminRenameGroup))
 	m.HandleFunc("DELETE /api/admin/groups/{id}", s.requireAdmin(s.adminDeleteGroup))
+	m.HandleFunc("PUT /api/admin/groups/{id}/hours", s.requireAdmin(s.adminSetGroupHours))
 	m.HandleFunc("GET /api/admin/tokens", s.requireAdmin(s.adminListTokens))
 	m.HandleFunc("POST /api/admin/tokens", s.requireAdmin(s.adminCreateToken))
 	m.HandleFunc("DELETE /api/admin/tokens/{id}", s.requireAdmin(s.adminDeleteToken))
@@ -153,6 +155,7 @@ func (s *Server) routes() {
 	m.HandleFunc("POST /api/admin/jobs/preview", s.requireAdmin(s.adminPreviewJob))
 	// Script library (library.go, schedules.go)
 	m.HandleFunc("GET /api/admin/scripts/export", s.requireAdmin(s.adminExportScripts))
+	m.HandleFunc("GET /api/admin/scripts/templates", s.requireAdmin(s.adminScriptTemplates))
 	m.HandleFunc("POST /api/admin/scripts/import", s.requireAdmin(s.adminImportScripts))
 	m.HandleFunc("GET /api/admin/vars", s.requireAdmin(s.adminGetVars))
 	m.HandleFunc("PUT /api/admin/vars", s.requireAdmin(s.adminSetVars))
@@ -171,6 +174,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /install", s.handleInstallScript)
 	m.HandleFunc("GET /install.ps1", s.handleInstallScript)
 	m.HandleFunc("GET /api/admin/devices/{id}/inventory", s.requireAdmin(s.adminDeviceInventory))
+	m.HandleFunc("POST /api/admin/devices/{id}/files", s.requireAdmin(s.adminFiles))
+	m.HandleFunc("GET /api/admin/devices/{id}/files/{job}", s.requireAdmin(s.adminFileJob))
+	m.HandleFunc("GET /api/admin/files/{job}", s.requireAdmin(s.adminDownloadFile))
+	m.HandleFunc("POST /api/admin/uploads", s.requireAdmin(s.adminUpload))
+	m.HandleFunc("POST /api/agent/file", s.handleAgentFilePost)
+	m.HandleFunc("GET /api/agent/file/{token}", s.handleAgentFileGet)
 	m.HandleFunc("GET /api/admin/releases", s.requireAdmin(s.adminListReleases))
 	m.HandleFunc("POST /api/admin/releases", s.requireAdmin(s.adminUploadRelease))
 	m.HandleFunc("PUT /api/admin/releases/current", s.requireAdmin(s.adminSetCurrentRelease))
@@ -189,8 +198,11 @@ func (s *Server) routes() {
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	limit := int64(1 << 20)
-	if r.URL.Path == "/api/admin/releases" {
+	switch r.URL.Path {
+	case "/api/admin/releases":
 		limit = maxReleaseBytes
+	case "/api/admin/uploads", "/api/agent/file":
+		limit = maxFileBytes
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	start := time.Now()
@@ -221,6 +233,10 @@ func (s *Server) Maintain(ctx context.Context) {
 			if tick%10 != 0 {
 				continue
 			}
+			s.cleanFiles(now)
+			if _, err := s.store.PruneJobs(ctx, "fs", now.Add(-24*time.Hour)); err != nil {
+				s.cfg.Logger.Error("prune file jobs", "err", err)
+			}
 			s.ipLimit.Sweep(now)
 			s.usLimit.Sweep(now)
 			s.mu.Lock()
@@ -241,6 +257,9 @@ type statusRecorder struct {
 	http.ResponseWriter
 	status int
 }
+
+// Unwrap lets http.ResponseController reach the connection (deadlines).
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func (r *statusRecorder) WriteHeader(code int) {
 	r.status = code

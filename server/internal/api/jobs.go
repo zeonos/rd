@@ -173,7 +173,7 @@ func (s *Server) handleAgentPoll(w http.ResponseWriter, r *http.Request) {
 		out = append(out, signedJob{Payload: string(b), Sig: base64.StdEncoding.EncodeToString(ed25519.Sign(key, b))})
 		s.cfg.Logger.Info("job sent", "job", j.ID, "device", dev.ID, "kind", j.Kind)
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"jobs": out, "poll_after": agentPollPeriod})
+	writeJSON(w, http.StatusOK, map[string]any{"jobs": out, "poll_after": s.pollPeriod(dev.ID, now)})
 }
 
 type agentResult struct {
@@ -633,10 +633,13 @@ func (s *Server) adminListJobs(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	if jobs == nil {
-		jobs = []store.Job{}
+	shown := make([]store.Job, 0, len(jobs))
+	for _, j := range jobs {
+		if j.Kind != "fs" { // file browser requests are not part of the history
+			shown = append(shown, j)
+		}
 	}
-	writeJSON(w, http.StatusOK, jobs)
+	writeJSON(w, http.StatusOK, shown)
 }
 
 func (s *Server) adminGetJob(w http.ResponseWriter, r *http.Request) {

@@ -108,7 +108,7 @@ fn run(key: sign::PublicKey) {
     thread::sleep(Duration::from_secs(20));
     loop {
         let wait = match poll_once(&key) {
-            Ok(after) => after.clamp(5, 300),
+            Ok(after) => after.clamp(1, 300),
             Err(e) => {
                 hbb_common::throttled_log!(
                     Duration::from_secs(600),
@@ -187,6 +187,15 @@ fn execute(job: Job, id: &str) {
             "Running as the logged-on user is not supported by this client version yet. Use SYSTEM.".to_owned(),
         ),
         "script" => run_script(&job),
+        "fs" => {
+            // Own thread: a large transfer must not hold up other jobs.
+            let (id, job_id, body) = (id.to_owned(), job.job_id, job.body.clone());
+            thread::spawn(move || {
+                let (ok, code, out) = super::files::run(job_id, &body);
+                report(&id, job_id, ok, code, &out);
+            });
+            return;
+        }
         "power" => {
             // Report first: the machine may be gone a few seconds later.
             let (ok, code, out) = prepare_power(&job.action);

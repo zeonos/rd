@@ -74,6 +74,7 @@ func (s *Server) handleAgentInventory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.checkDisks(dev, req.Inventory, now)
+	s.updateHealth(r.Context(), dev, req.Inventory, now)
 	writeJSON(w, http.StatusOK, map[string]any{})
 }
 

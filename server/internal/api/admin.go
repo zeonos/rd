@@ -35,6 +35,9 @@ type deviceJSON struct {
 	InventoryAt *time.Time      `json:"inventory_at"`
 	Disks       json.RawMessage `json:"disks,omitempty"` // [{name,label,size,free}] from the last inventory
 	Sync        *SyncSummary    `json:"sync"`            // Syncthing status; nil = never reported
+	Kind        string          `json:"kind"`            // server | pc (effective)
+	KindSet     string          `json:"kind_set"`        // "" when decided from the OS
+	Health      *HealthSummary  `json:"health"`          // nil = no health report yet
 }
 
 func (s *Server) toDeviceJSON(d *store.Device) deviceJSON {
@@ -49,6 +52,8 @@ func (s *Server) toDeviceJSON(d *store.Device) deviceJSON {
 		j.Disks = json.RawMessage(d.Disks)
 	}
 	j.Sync = s.syncSummary(d)
+	j.Kind, j.KindSet = deviceKind(d), d.Kind
+	j.Health = healthSummary(d)
 	return j
 }
 
@@ -70,6 +75,8 @@ type deviceUpdate struct {
 	Note  *string `json:"note"`
 	// Group: path such as "Office/Rack 1" (created if missing); "" = unassigned.
 	Group *string `json:"group"`
+	// Kind: "server", "pc" or "" (decide from the OS).
+	Kind *string `json:"kind"`
 }
 
 func (s *Server) adminUpdateDevice(w http.ResponseWriter, r *http.Request) {
@@ -92,13 +99,29 @@ func (s *Server) adminUpdateDevice(w http.ResponseWriter, r *http.Request) {
 		}
 		gid = &v
 	}
-	if err := s.store.UpdateDevice(r.Context(), id, req.Alias, req.Note, gid); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "Device not found")
+	if req.Kind != nil && *req.Kind != "" && *req.Kind != "server" && *req.Kind != "pc" {
+		writeError(w, http.StatusBadRequest, "kind must be server, pc or empty")
+		return
+	}
+	if req.Alias != nil || req.Note != nil || gid != nil {
+		if err := s.store.UpdateDevice(r.Context(), id, req.Alias, req.Note, gid); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "Device not found")
+				return
+			}
+			s.internalError(w, err)
 			return
 		}
-		s.internalError(w, err)
-		return
+	}
+	if req.Kind != nil {
+		if err := s.store.SetDeviceKind(r.Context(), id, *req.Kind); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				writeError(w, http.StatusNotFound, "Device not found")
+				return
+			}
+			s.internalError(w, err)
+			return
+		}
 	}
 	d, err := s.store.GetDevice(r.Context(), id)
 	if err != nil {
@@ -125,6 +148,15 @@ type groupJSON struct {
 	Name     string `json:"name"`
 	Path     string `json:"path"`
 	ParentID *int64 `json:"parent_id"`
+	Hours    *Hours `json:"hours"` // nil = not set here (a parent's may apply)
+}
+
+func toGroupJSON(g *store.Group) groupJSON {
+	j := groupJSON{ID: g.ID, Name: g.Name, Path: g.Path, ParentID: g.ParentID}
+	if h, err := parseHours(g.Hours); err == nil {
+		j.Hours = h
+	}
+	return j
 }
 
 func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +167,7 @@ func (s *Server) adminListGroups(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]groupJSON, 0, len(groups))
 	for _, g := range groups {
-		out = append(out, groupJSON{ID: g.ID, Name: g.Name, Path: g.Path, ParentID: g.ParentID})
+		out = append(out, toGroupJSON(&g))
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -153,7 +185,7 @@ func (s *Server) adminCreateGroup(w http.ResponseWriter, r *http.Request) {
 		s.internalError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, groupJSON{ID: g.ID, Name: g.Name, Path: g.Path, ParentID: g.ParentID})
+	writeJSON(w, http.StatusOK, toGroupJSON(g))
 }
 
 func pathID(r *http.Request) (int64, bool) {

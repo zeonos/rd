@@ -37,7 +37,7 @@ jobs:
       run:
         working-directory: client
     steps:
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Install prerequisites
         run: |
@@ -91,13 +91,13 @@ jobs:
       RD_SERVER: ${{ vars.RD_SERVER }}
     steps:
       - name: Export GitHub Actions cache variables (vcpkg)
-        uses: actions/github-script@d7906e4ad0b1822421a7e6a35d5ca353c962f410 # v6
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
         with:
           script: |
             core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
             core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
 
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Check server key
         shell: bash
@@ -115,12 +115,21 @@ jobs:
         with:
           version: ${{ env.LLVM_VERSION }}
 
-      - id: flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0, as upstream
-        with:
-          channel: stable
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
+      # Installed directly: flutter-action 2.12 unpacks with unzip, which the
+      # windows-2022 image no longer has on PATH (since image 20261213).
+      - name: Install Flutter
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP flutter.zip
+          Invoke-WebRequest -UseBasicParsing -OutFile $zip `
+            -Uri "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${env:FLUTTER_VERSION}-stable.zip"
+          $dest = Join-Path $env:RUNNER_TOOL_CACHE "flutter-${env:FLUTTER_VERSION}"
+          New-Item -ItemType Directory -Force $dest | Out-Null
+          tar.exe -xf $zip -C $dest
+          if ($LASTEXITCODE -ne 0) { throw "unpacking Flutter failed" }
+          $bin = Join-Path $dest 'flutter\bin'
+          Add-Content -Path $env:GITHUB_PATH -Value $bin
+          & (Join-Path $bin 'flutter.bat') --version
 
       - name: Use RustDesk's patched Flutter engine
         run: |

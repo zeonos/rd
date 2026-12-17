@@ -85,7 +85,7 @@ fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{:02x}", x)).collect()
 }
 
-fn powershell(script: &str, timeout: Duration) -> (bool, i32, String) {
+pub(super) fn powershell(script: &str, timeout: Duration) -> (bool, i32, String) {
     let mut cmd = Command::new("powershell.exe");
     cmd.args([
         "-NoLogo",
@@ -120,8 +120,8 @@ fn send_inventory() -> Result<(), String> {
         ts
     );
     let sig = device_sign(&msg).ok_or("no device key")?;
-    let body = serde_json::json!({ "id": id, "ts": ts, "inventory": inventory, "sig": sig })
-        .to_string();
+    let body =
+        serde_json::json!({ "id": id, "ts": ts, "inventory": inventory, "sig": sig }).to_string();
     crate::post_request_sync(format!("{}/api/agent/inventory", url), body, "")
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -139,11 +139,11 @@ fn update_dir() -> PathBuf {
     PathBuf::from(base).join("RD").join("update")
 }
 
-fn ps_quote(p: &Path) -> String {
+pub(super) fn ps_quote(p: &Path) -> String {
     format!("'{}'", p.display().to_string().replace('\'', "''"))
 }
 
-fn file_sha256(path: &Path) -> Result<String, String> {
+pub(super) fn file_sha256(path: &Path) -> Result<String, String> {
     let mut f = std::fs::File::open(path).map_err(|e| e.to_string())?;
     let mut h = Sha256::new();
     std::io::copy(&mut f, &mut h).map_err(|e| e.to_string())?;

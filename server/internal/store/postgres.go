@@ -227,7 +227,7 @@ func (p *Postgres) DeleteExpiredSessions(ctx context.Context, now time.Time, idl
 // --- groups ---
 
 func (p *Postgres) loadGroups(ctx context.Context) (map[int64]*Group, error) {
-	rows, err := p.pool.Query(ctx, `SELECT id, name, parent_id FROM device_groups`)
+	rows, err := p.pool.Query(ctx, `SELECT id, name, parent_id, hours FROM device_groups`)
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func (p *Postgres) loadGroups(ctx context.Context) (map[int64]*Group, error) {
 	m := map[int64]*Group{}
 	for rows.Next() {
 		var g Group
-		if err := rows.Scan(&g.ID, &g.Name, &g.ParentID); err != nil {
+		if err := rows.Scan(&g.ID, &g.Name, &g.ParentID, &g.Hours); err != nil {
 			return nil, err
 		}
 		m[g.ID] = &g
@@ -400,13 +400,13 @@ func (p *Postgres) SetPolicy(ctx context.Context, scope int64, values map[string
 // --- devices ---
 
 const deviceCols = `id, uuid, group_id, hostname, username, os, cpu, memory, version, alias, note,
-	password_h1, public_key, conns, last_seen, created_at, updated_at, ip, build, inventory_at, disks, sync, sync_at`
+	password_h1, public_key, conns, last_seen, created_at, updated_at, ip, build, inventory_at, disks, sync, sync_at, kind, health`
 
 func scanDevice(row pgx.Row) (*Device, error) {
 	var d Device
 	err := row.Scan(&d.ID, &d.UUID, &d.GroupID, &d.Hostname, &d.Username, &d.OS, &d.CPU, &d.Memory,
 		&d.Version, &d.Alias, &d.Note, &d.PasswordH1, &d.PublicKey, &d.Conns, &d.LastSeen, &d.CreatedAt, &d.UpdatedAt,
-		&d.IP, &d.Build, &d.InventoryAt, &d.Disks, &d.Sync, &d.SyncAt)
+		&d.IP, &d.Build, &d.InventoryAt, &d.Disks, &d.Sync, &d.SyncAt, &d.Kind, &d.Health)
 	if err != nil {
 		return nil, notFound(err)
 	}

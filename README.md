@@ -55,6 +55,7 @@ flowchart LR
 | Syncthing status and alerts | [Syncthing](docs/syncthing.md) |
 | Installing RD on a Windows machine | [Installing on Windows](docs/install-windows.md) |
 | Android viewer | [Android](docs/android.md) |
+| Linux viewer (Ubuntu 24.04, Zorin OS 18) | [Linux](docs/linux.md) |
 | Everything you do on the server | [Runbook](docs/runbook.md) |
 | Building the server from scratch | [Server setup](docs/server-setup.md) and [firewall test](docs/firewall-test.md) |
 | Building the client, what is changed from RustDesk | [Client build](docs/client-build.md) |

@@ -1,0 +1,199 @@
+# Builds the RD Linux viewer (forked RustDesk in client/) as a .deb for
+# Ubuntu 24.04 and distributions based on it (Zorin OS 18), x64 only. Adapted
+# from windows-client.yml and upstream's flutter-build.yml (1.5.3).
+#
+# This is a viewer: it connects to devices, but the machine it runs on is not
+# registered with the server and cannot be reached. See docs/linux.md.
+name: Linux client
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["client/**", "scripts/package-linux-deb.sh", ".github/workflows/linux-client.yml"]
+  pull_request:
+    paths: ["client/**", "scripts/package-linux-deb.sh", ".github/workflows/linux-client.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-client-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  BRIDGE_FLUTTER_VERSION: "3.22.3"
+  CARGO_EXPAND_VERSION: "1.0.95"
+  FLUTTER_RUST_BRIDGE_VERSION: "1.80.1"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+  VCPKG_BINARY_SOURCES: "clear;x-gha,readwrite"
+
+jobs:
+  bridge:
+    runs-on: ubuntu-22.04
+    defaults:
+      run:
+        working-directory: client
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y clang cmake curl gcc git g++ libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config wget
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: client
+          prefix-key: bridge
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.BRIDGE_FLUTTER_VERSION }}
+          cache: true
+
+      - name: Install flutter_rust_bridge
+        run: |
+          cargo install cargo-expand --version ${{ env.CARGO_EXPAND_VERSION }} --locked
+          cargo install flutter_rust_bridge_codegen --version ${{ env.FLUTTER_RUST_BRIDGE_VERSION }} --features "uuid" --locked
+          sed -i -e 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+          pushd flutter && flutter pub get && popd
+
+      - name: Generate bridge
+        run: |
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: bridge
+          path: |
+            client/src/bridge_generated.rs
+            client/src/bridge_generated.io.rs
+            client/flutter/lib/generated_bridge.dart
+            client/flutter/lib/generated_bridge.freezed.dart
+
+  linux:
+    needs: bridge
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: client
+        shell: bash
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: bridge
+          path: client
+
+      - name: Export GitHub Actions cache variables (vcpkg)
+        uses: actions/github-script@ed597411d8f924073f98dfc5c65a23a2325f34cd # v8
+        with:
+          script: |
+            core.exportVariable('ACTIONS_CACHE_URL', process.env.ACTIONS_CACHE_URL || '');
+            core.exportVariable('ACTIONS_RUNTIME_TOKEN', process.env.ACTIONS_RUNTIME_TOKEN || '');
+
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang cmake curl gcc-multilib git g++ libasound2-dev \
+            libayatana-appindicator3-dev libclang-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libpam0g-dev libpulse-dev libssl-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm ninja-build pkg-config wget xz-utils
+          # opus comes from vcpkg
+          sudo apt-get remove -y libopus-dev || true
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+
+      - name: Patch Flutter
+        run: |
+          cp .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff $(dirname $(dirname $(which flutter)))
+          cd $(dirname $(dirname $(which flutter)))
+          git apply flutter_3.24.4_dropdown_menu_enableFilter.diff
+
+      - uses: dtolnay/rust-toolchain@e97e2d8cc328f1b50210efc529dca0028893a2d9 # v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: client
+          prefix-key: linux
+
+      - uses: lukka/run-vcpkg@b1a0dd252f06b9e25b3c022a9a03bd7a427fb6a2 # v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: false
+
+      - name: Install vcpkg dependencies
+        run: |
+          if ! $VCPKG_ROOT/vcpkg install --triplet x64-linux --x-install-root="$VCPKG_ROOT/installed"; then
+            find "${VCPKG_ROOT}/" -name "*.log" -exec sh -c 'echo "== $1"; tail -n 60 "$1"' _ {} \;
+            exit 1
+          fi
+
+      # "outgoing": this build only connects to others. It is never registered
+      # with hbbs, so nobody can connect to the machine it runs on.
+      - name: Make it a viewer
+        run: |
+          jq '. + {"conn-type": "outgoing"}' rd/config.json > /tmp/config.json
+          mv /tmp/config.json rd/config.json
+
+      - name: Build library
+        env:
+          RD_BUILD: ${{ github.run_number }}
+          RD_SERVER: ${{ vars.RD_SERVER }}
+          RD_SERVER_KEY: ${{ vars.RD_SERVER_KEY }}
+        run: |
+          sed -i 's/\["cdylib", "staticlib", "rlib"\]/["cdylib"]/' Cargo.toml
+          cargo build --locked --lib --release --features hwcodec,flutter,unix-file-copy-paste
+
+      - name: Build app
+        run: |
+          cd flutter
+          flutter build linux --release
+
+      - name: Package
+        working-directory: .
+        run: scripts/package-linux-deb.sh "${{ github.run_number }}"
+
+      # The package must install on a clean system and the app must stay up.
+      - name: Smoke test
+        working-directory: .
+        run: |
+          sudo apt-get install -y ./dist/rd-viewer_*_amd64.deb xvfb dbus-x11 imagemagick
+          if ldd /usr/share/rd/rustdesk /usr/share/rd/lib/*.so | grep "not found"; then
+            echo "::error::missing libraries"; exit 1
+          fi
+          cat > /tmp/smoke.sh <<'SH'
+          rd > /tmp/rd.log 2>&1 &
+          pid=$!
+          sleep 25
+          import -window root dist/screenshot.png
+          kill -0 $pid
+          SH
+          xvfb-run -a -s "-screen 0 1400x900x24" dbus-run-session bash -e /tmp/smoke.sh || { cat /tmp/rd.log; exit 1; }
+          tail -n 40 /tmp/rd.log
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: always()
+        with:
+          name: rd-linux-x64
+          path: |
+            dist/rd-viewer_*_amd64.deb
+            dist/screenshot.png
+          if-no-files-found: ignore
